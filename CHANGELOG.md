@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.9.3.4
+
+- **Mobile APP:** The pairing QR code includes the MAC address of the adapter matching the selected laptop IP, when available. Control Center Mobile 1.3.1 can save it for Wake-on-LAN.
+
+## 1.9.3.3
+
+- **Mobile APP:** Paired phones with full access can request Windows or Linux shutdown and restart after confirmation. Enable this permission on the laptop under API → Mobile APP. It defaults to off.
+
+## 1.9.3.2
+
+- **API → Mobile APP:** The card shows “Generating keys…” during activation and explains how to control lighting and operating modes from a phone. The API guide covers pairing, access permissions and phone key management.
+
+## 1.9.3.1
+
+- **API → Mobile APP:** Enable HTTPS access from the local network and pair a phone with a QR code. The code includes the laptop address, phone key and certificate fingerprint. You can edit the suggested IP address before scanning.
+- **Phone key:** Revoke or regenerate the phone key independently of the external API key used by scripts.
+
 ## 1.9.3.0
 
 - **Monitor:** CPU and GPU temperature cards display readings rounded to the nearest whole degree.

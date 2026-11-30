@@ -4146,12 +4146,99 @@ function setupCollapsible() {
 
 // ---------------------------------------------------------------- Settings -> API (1.8.2.0, uwccd/extapi.py)
 let EXT = null;
+let mobilePair = null, mobileRequest = 0;
+function closeMobileCode() {
+  mobileRequest++;
+  mobilePair = null;
+  $("#mobile-panel").classList.add("hidden");
+  $("#mobile-qr").replaceChildren();
+  $("#mobile-show").setAttribute("aria-expanded", "false");
+  $("#mobile-show").textContent = t("Show pairing code");
+}
+function drawMobileCode() {
+  const ip = $("#mobile-ip").value.trim();
+  const box = $("#mobile-qr");
+  box.replaceChildren();
+  if (!mobilePair) return;
+  const parts = ip.split(".");
+  if (parts.length !== 4 || !parts.every(p => /^(0|[1-9]\d{0,2})$/.test(p) && Number(p) <= 255)) {
+    box.textContent = t("Enter a valid IPv4 address");
+    return;
+  }
+  const qr = qrcode(0, "M");
+  const payload = {type: "open-uniwill-cc", version: 1,
+    address: `https://${ip}:${mobilePair.port}`, token: mobilePair.token,
+    fingerprint: mobilePair.fingerprint.replace(/[\s:]/g, "").toUpperCase()};
+  const mac = mobilePair.mac_by_address?.[ip];
+  if (mac) payload.mac = mac;
+  qr.addData(JSON.stringify(payload));
+  qr.make();
+  const img = h("img", {src: qr.createDataURL(4, 16), alt: t("Show pairing code")});
+  img.style.maxWidth = "100%";
+  box.append(img);
+}
+$("#mobile-ip").addEventListener("input", drawMobileCode);
+$("#mobile-power").addEventListener("change", e => act(async () => {
+  const input = e.target;
+  input.disabled = true;
+  try {
+    await extConfig({mobile_power: input.checked});
+  } finally {
+    input.disabled = false;
+    renderExt(false);
+  }
+}));
+$("#mobile-on").addEventListener("change", e => act(async () => {
+  const input = e.target;
+  const enabling = input.checked;
+  input.disabled = true;
+  $("#mobile-progress").classList.toggle("hidden", !enabling);
+  try {
+    EXT = await adminApi("external", {action: enabling ? "mobile_on" : "mobile_off"});
+    renderExt();
+  } finally {
+    input.disabled = false;
+    $("#mobile-progress").classList.add("hidden");
+    input.checked = !!EXT?.mobile;
+  }
+}));
+for (const [button, action, prompt] of [
+  ["#mobile-rotate", "mobile_rotate", "Replace the phone key? Paired phones will need the new QR code."],
+  ["#mobile-revoke", "mobile_off", "Revoke the phone key and disconnect paired phones?"],
+]) {
+  $(button).addEventListener("click", () => act(async () => {
+    if (!confirm(t(prompt))) return;
+    closeMobileCode();
+    EXT = await adminApi("external", {action});
+    renderExt();
+  }));
+}
+$("#mobile-show").addEventListener("click", () => act(async () => {
+  if (mobilePair) return closeMobileCode();
+  const request = ++mobileRequest;
+  const pair = await adminApi("external", {action: "mobile_pair"});
+  if (request !== mobileRequest) return;
+  mobilePair = pair;
+  const ips = pair.addresses || [];
+  $("#mobile-ip").value = ips.find(ip => ip.startsWith("192.168.")) || ips[0] || "";
+  $("#mobile-panel").classList.remove("hidden");
+  $("#mobile-show").setAttribute("aria-expanded", "true");
+  $("#mobile-show").textContent = t("Hide pairing code");
+  drawMobileCode();
+}));
+
 async function loadExt(poll) {
   try { EXT = await api("external"); } catch (e) { if (!poll) EXT = null; return; }
   renderExt(!poll);                                   // the timer refreshes the state and the log, not the form
 }
 function renderExt(fromServer = true) {
   const x = EXT; if (!x) return;
+  $("#mobile-power").checked = x.mobile_power === true;
+  if (!$("#mobile-on").disabled) $("#mobile-on").checked = x.mobile;
+  $("#mobile-show").classList.toggle("hidden", !x.mobile || !x.listening);
+  $("#mobile-revoke").classList.toggle("hidden", !x.mobile);
+  $("#mobile-rotate").classList.toggle("hidden", !x.mobile || !x.listening);
+  if (mobilePair && (mobilePair.mobile_key_id !== x.mobile_key_id || !x.mobile || !x.listening || mobilePair.port !== x.port || mobilePair.fingerprint !== x.fingerprint)) closeMobileCode();
   if (fromServer) {
     $("#api-on").checked = x.enabled; $("#api-scope").value = x.scope; $("#api-lan").checked = x.lan;
     $("#api-port").value = x.port; $("#api-https").checked = x.https; $("#api-allow").value = (x.allow || []).join("\n");
@@ -4233,6 +4320,7 @@ $("#api-cert-new").addEventListener("click", () => {
 $("#api-log-clear").addEventListener("click", () => act(async () => { EXT = await adminApi("external", { action: "clear_log" }); renderExt(); }));
 let extTimer = null;
 $$("#nav a").forEach(a => a.addEventListener("click", () => {
+  closeMobileCode();
   clearInterval(extTimer); extTimer = null;
   if (a.dataset.page === "api") { loadExt(); extTimer = setInterval(() => { if (!document.hidden) loadExt(true); }, 5000); }
 }));

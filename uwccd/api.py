@@ -12,6 +12,7 @@ import os
 import queue
 import re
 import secrets
+import subprocess
 import time
 import sys
 import threading
@@ -163,6 +164,21 @@ def reuse_token():
     return tok
 
 
+def request_system_power(action, mock=False):
+    if action not in ("shutdown", "reboot"):
+        raise ValueError("action must be shutdown or reboot")
+    if mock:
+        return
+    if sys.platform == "win32":
+        command = [os.path.join(os.environ["SystemRoot"], "System32", "shutdown.exe"),
+                   "/s" if action == "shutdown" else "/r", "/t", "0"]
+    elif sys.platform.startswith("linux"):
+        command = ["systemctl", "--no-block", "poweroff" if action == "shutdown" else "reboot"]
+    else:
+        raise NotImplementedError("Unsupported operating system")
+    subprocess.run(command, check=True, timeout=10)
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "uwccd"
     svc = None
@@ -301,7 +317,10 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/state":
                 key = s.state_guard.enter()                 # 1.9.2.1: the watchdog sees a request that hangs
                 try:
-                    return self._json(200, {"api": API, **s.state()})
+                    state = {"api": API, **s.state()}
+                    if self.lan:
+                        state["mobile_system_power"] = s.extapi.mobile_power_allowed(self._token(query=False))
+                    return self._json(200, state)
                 finally:
                     s.state_guard.leave(key)
             if u.path == "/api/langs":
@@ -487,6 +506,13 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(404, {"error": "not found"})
         try:
             b = self._body()
+            if path == "/api/system/power":
+                if method != "POST" or not self.lan or not s.extapi.mobile_power_allowed(self._token(query=False)):
+                    return self._json(403, {"error": "phone power control is disabled or not permitted"})
+                if b.get("confirmed") is not True:
+                    return self._json(400, {"error": "confirmation required"})
+                request_system_power(b.get("action"), s.mock)
+                return self._json(202, {"accepted": True})
             if self.ext_role != "internal":
                 from .extapi import permitted
                 if not permitted(self.ext_role, method, path, b):
@@ -692,6 +718,8 @@ class Handler(BaseHTTPRequestHandler):
             elif path == "/api/external":                 # Settings -> API: {action: config|token|clear_log|renew_cert}
                 act = b.get("action", "config")
                 ext = s.extapi
+                if act in ("mobile_on", "mobile_off", "mobile_rotate", "mobile_pair"):
+                    return self._json(200, ext.mobile(act))
                 if act == "config":
                     return self._json(200, ext.configure(b))
                 if act == "token":
@@ -1045,6 +1073,8 @@ class Handler(BaseHTTPRequestHandler):
                     sample["keyboard_fx"] = engine.info() if engine else None
                     sample["flydigi"] = s.flydigi.brief() if s.modules.enabled("flydigi") else None   # 1.8.2.8
                     msg = json.dumps({"type": "monitor", "data": sample}, default=str)
+                if self.ext_role != "internal" and self._role(query=not self.lan) is None:
+                    break
                 self.wfile.write(f"data: {msg}\n\n".encode())
                 self.wfile.flush()
         except (BrokenPipeError, ConnectionResetError, OSError):

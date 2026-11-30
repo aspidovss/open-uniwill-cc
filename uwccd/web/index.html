@@ -682,6 +682,20 @@
     <!-- EXTERNAL API (1.8.2.0) -->
     <section class="page" id="page-api">
       <header class="ph"><h1 data-i>API</h1><p data-i>Access for scripts and other computers. Off by default.</p></header>
+      <div class="card">
+        <div class="row between"><h3 id="mobile-title">Mobile APP</h3><label class="sw"><input id="mobile-on" type="checkbox" aria-labelledby="mobile-title"><span></span></label></div>
+        <div id="mobile-progress" role="status" aria-live="polite" class="hidden"><strong data-i>Generating keys…</strong></div>
+        <p data-i>Use Control Center on your phone to change the lighting and switch operating modes.</p>
+        <div class="row wrap"><a class="btn ghost" href="https://github.com/aspidovss/open-uniwill-cc-mobile-app/releases" target="_blank" rel="noopener" data-i>Download the mobile app</a>
+          <button id="mobile-show" class="btn hidden" aria-expanded="false" aria-controls="mobile-panel" data-i>Show pairing code</button>
+          <button id="mobile-rotate" class="btn ghost hidden" data-i>Regenerate phone key</button>
+          <button id="mobile-revoke" class="btn ghost hidden" data-i>Revoke phone key</button></div>
+        <label class="chk"><input id="mobile-power" type="checkbox" disabled><span data-i>Allow the phone to shut down or restart the PC</span></label>
+        <div id="mobile-panel" class="hidden">
+          <label><span data-i>Laptop IPv4 address</span> <input id="mobile-ip" type="text" placeholder="192.168.1.5" autocomplete="off"></label>
+          <div id="mobile-qr"></div>
+        </div>
+      </div>
       <div class="card" id="api-card">
         <h3 data-i data-help="api#external-access-settings--api|внешний-доступ-настройки--api">External API</h3>
         <p class="muted tiny" data-i>The window, the tray and uwccctl work without it. A separate token with limited rights for your own scripts, Home Assistant and the like.</p>
@@ -761,6 +775,7 @@
 <script src="i18n.js"></script>
 <script src="md.js"></script>
 <script src="temperature.js"></script>
+<script src="qrcode.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

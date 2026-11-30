@@ -7,6 +7,16 @@ the tray, `uwccctl` **and your scripts** over plain HTTP + JSON. This page is th
 authenticate, every endpoint and every event. An exporter for a monitoring system is ~40 lines —
 see [`examples/zabbix_exporter.py`](../examples/zabbix_exporter.py).
 
+## Phone pairing
+
+A paired phone with full access can send `POST /api/system/power` over the LAN listener with `{"action":"shutdown","confirmed":true}` or action `reboot`. Under **API → Mobile APP**, enable **Allow the phone to shut down or restart the PC**. This permission defaults to off. The app requests confirmation before sending either command.
+
+1. Connect the phone and laptop to the same local network. Under **API → Mobile APP**, download the app and turn on the switch. While **Generating keys…** is visible, the service configures HTTPS and creates a separate phone key.
+2. Select **Show pairing code** and check the laptop IPv4 address next to the QR code. The suggested address prioritizes 192.168.x.x. If it belongs to another adapter, enter the laptop address on the phone’s network.
+3. On the phone, open **Connection → Scan pairing QR**, scan the code and confirm the address. The code includes the address, token and SHA-256 certificate fingerprint. The default scope permits monitoring. Select full access under External API to control lighting and operating modes.
+
+**Regenerate phone key** replaces the key for all paired phones. Scan the new code to pair them again. **Revoke phone key** disconnects them. The separate key used by scripts stays valid.
+
 ## Stability
 
 `GET /api/state` returns `"api": {"version": 1, "program": "<version>"}`.

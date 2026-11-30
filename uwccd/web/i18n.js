@@ -1366,6 +1366,21 @@ Object.assign(RU, {
   "Light theme": "Светлая",
 });
 
+Object.assign(RU, {
+  "Use Control Center on your phone to change the lighting and switch operating modes.": "Управляйте вашим Control Center с телефона: меняйте подсветку и переключайте режимы работы.",
+  "Allow the phone to shut down or restart the PC": "Разрешить телефону выключать и перезагружать ПК",
+  "Generating keys…": "Генерирую ключи…",
+  "Download the mobile app": "Скачать мобильное приложение",
+  "Show pairing code": "Показать код для подключения",
+  "Regenerate phone key": "Пересоздать ключ телефона",
+  "Revoke phone key": "Отозвать ключ телефона",
+  "Replace the phone key? Paired phones will need the new QR code.": "Пересоздать ключ телефона? Для повторного подключения потребуется новый QR-код.",
+  "Revoke the phone key and disconnect paired phones?": "Отозвать ключ и отключить сопряжённые телефоны?",
+  "Hide pairing code": "Скрыть код для подключения",
+  "Laptop IPv4 address": "IPv4-адрес ноутбука",
+  "Enter a valid IPv4 address": "Введите корректный IPv4-адрес"
+});
+
 // 1.9.2.1: battery — mode and limit exclude each other
 Object.assign(RU, {
   "The protection mode and the custom limit exclude each other: a mode other than Full capacity resets the limit to 100 %, applying a limit below 100 % switches the mode to Full capacity.":
