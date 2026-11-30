@@ -198,6 +198,10 @@ NVIDIA 限制、日志 —— 不包含序列号、MAC 地址或用户名（如�
 | `open-uniwill-cc-linux-<ver>.tar.gz` | Ubuntu / 基于 Debian 的 Linux（安装程序使用 apt；在 Ubuntu 24.04 上开发） |
 | `SHA256SUMS.txt` | 校验和 |
 
+### Android 移动应用
+
+将手机和笔记本连接到同一网络。在笔记本上打开 **API → Mobile APP**，启用访问并显示配对二维码，然后使用手机应用扫码。选择完整访问权限后即可切换运行模式和控制灯光。[下载 Android 应用](https://github.com/aspidovss/open-uniwill-cc-mobile-app/releases)
+
 ## 版本与更新
 
 ### 版本号

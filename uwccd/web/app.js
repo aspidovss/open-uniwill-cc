@@ -4178,13 +4178,15 @@ function drawMobileCode() {
   box.append(img);
 }
 $("#mobile-ip").addEventListener("input", drawMobileCode);
+let savingMobilePower = false;
 $("#mobile-power").addEventListener("change", e => act(async () => {
   const input = e.target;
+  savingMobilePower = true;
   input.disabled = true;
   try {
     await extConfig({mobile_power: input.checked});
   } finally {
-    input.disabled = false;
+    savingMobilePower = false;
     renderExt(false);
   }
 }));
@@ -4233,7 +4235,9 @@ async function loadExt(poll) {
 }
 function renderExt(fromServer = true) {
   const x = EXT; if (!x) return;
-  $("#mobile-power").checked = x.mobile_power === true;
+  const power = $("#mobile-power");
+  power.disabled = savingMobilePower || (!x.mobile && !x.mobile_power);
+  if (!savingMobilePower) power.checked = x.mobile_power === true;
   if (!$("#mobile-on").disabled) $("#mobile-on").checked = x.mobile;
   $("#mobile-show").classList.toggle("hidden", !x.mobile || !x.listening);
   $("#mobile-revoke").classList.toggle("hidden", !x.mobile);

@@ -206,6 +206,10 @@ From [Releases](https://github.com/aspidovss/open-uniwill-cc/releases):
 | `open-uniwill-cc-linux-<ver>.tar.gz` | Ubuntu / Debian-based Linux (installer uses apt; developed on Ubuntu 24.04) |
 | `SHA256SUMS.txt` | checksums |
 
+### Android app
+
+Connect the phone and laptop to the same network. On the laptop, open **API → Mobile APP**, enable access and show the pairing QR code. Scan it in the app. Select full access to switch modes and control lighting. [Download the Android app](https://github.com/aspidovss/open-uniwill-cc-mobile-app/releases)
+
 ## Versions and updates
 
 ### Version numbers

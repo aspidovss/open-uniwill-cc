@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.9.3.5
+
+- **Mobile APP:** Fixed the disabled checkbox for allowing phone shutdown and restart. The permission defaults to off.
+
 ## 1.9.3.4
 
 - **Mobile APP:** The pairing QR code includes the MAC address of the adapter matching the selected laptop IP, when available. Control Center Mobile 1.3.1 can save it for Wake-on-LAN.
