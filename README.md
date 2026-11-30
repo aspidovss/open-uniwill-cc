@@ -12,6 +12,7 @@
 
 <p align="center">
   <a href="https://github.com/aspidovss/open-uniwill-cc/releases/latest"><img src="https://img.shields.io/badge/Download-latest%20release-e8613c?logo=github&logoColor=white" alt="Download"></a>
+  <a href="https://github.com/aspidovss/open-uniwill-cc-mobile-app/releases"><img src="https://img.shields.io/badge/Mobile%20app-Android-176b43?logo=android&amp;logoColor=white" alt="Download the Android app"></a>
 </p>
 
 <p align="center">
@@ -39,6 +40,7 @@ care, hardware switches — plus:
   bindings to running programs; MSI Afterburner profiles per mode;
 - **BetterRGB** keyboard effects drawn by the service, colour calibration of the keyboard and the light bar;
 - **sensor history**, a diagnostic report, built-in help, an external API for scripts and Home Assistant;
+- The **Android app** pairs over your local network by QR code. Monitor temperatures and fan speeds, switch performance modes and adjust lighting from your phone. [Download the app](https://github.com/aspidovss/open-uniwill-cc-mobile-app/releases)
 - the interface in **English, Russian and Simplified Chinese** (any other language is one JSON file).
 
 **Everything runs in a standalone background service** (`uwccd`, systemd on Linux, a Windows service): it applies

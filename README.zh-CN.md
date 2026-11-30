@@ -12,6 +12,7 @@
 
 <p align="center">
   <a href="https://github.com/aspidovss/open-uniwill-cc/releases/latest"><img src="https://img.shields.io/badge/Download-latest%20release-e8613c?logo=github&logoColor=white" alt="下载"></a>
+  <a href="https://github.com/aspidovss/open-uniwill-cc-mobile-app/releases"><img src="https://img.shields.io/badge/%E7%A7%BB%E5%8A%A8%E5%BA%94%E7%94%A8-Android-176b43?logo=android&amp;logoColor=white" alt="下载 Android 应用"></a>
 </p>
 
 <p align="center">
@@ -40,6 +41,7 @@
   每个模式对应一个 MSI Afterburner 配置；
 - 由服务逐帧绘制的 **BetterRGB** 键盘效果，键盘与灯条的颜色校准；
 - **传感器历史**、诊断报告、内置帮助、供脚本和 Home Assistant 使用的外部 API；
+- **Android 移动应用**可通过二维码在局域网内与笔记本配对。在手机上查看温度和风扇转速、切换性能模式或调节灯光。[下载应用](https://github.com/aspidovss/open-uniwill-cc-mobile-app/releases)
 - 界面语言：**英文、俄文和简体中文**（其他语言只需一个 JSON 文件）。
 
 **一切都在独立的后台服务中运行**（`uwccd`：Linux 上为 systemd 服务，Windows 上为系统服务）：它在开机和睡眠唤醒后应用
