@@ -504,10 +504,11 @@ LOAD_METRICS = {                     # key -> (unit, max value)
     "mode": ("", 3),                 # the laptop's mode: op "=" / "!=", 0 office / 1 gaming / 2 turbo / 3 custom
     "lc_profile": ("", 0),           # the liquid cooler profile in use: op "=" / "!=", its id (text)
     "fd_rpm": ("rpm", 6000),         # Flydigi BS cooler: its fan speed (1.8.2.7); unknown while not connected
+    "lc_connected": ("", 1),
     "fd_connected": ("", 1),         # Flydigi BS cooler connected: op "=", 1 yes / 0 no
     "rule": ("", 12),                # another rule is on (its conditions held long enough, or it is active):
 }                                    #   op "=" on / "!=" not on, value its number 1..12, 0 = any other rule
-EQ_METRICS = ("ac", "sys_profile", "saver", "fd_connected")
+EQ_METRICS = ("ac", "sys_profile", "saver", "lc_connected", "fd_connected")
 STATE_METRICS = ("mode", "lc_profile", "rule")
 LOAD_LOG_LEN = 100                  # what the rules did: the last 100 events
 MAX_RULE_S = 86400                  # hold / return times up to 24 h
@@ -561,7 +562,7 @@ def load_metric(m, key):
         return SYS_PROFILES.index(p) if p in SYS_PROFILES else None
     if key == "saver":
         return None if m.get("saver") is None else (1 if m.get("saver") else 0)
-    if key in ("mode", "lc_profile", "fd_rpm", "fd_connected"):
+    if key in ("mode", "lc_profile", "lc_connected", "fd_rpm", "fd_connected"):
         return m.get(key)
     return None
 
@@ -736,6 +737,7 @@ class LoadRules:
         except Exception:  # noqa: BLE001
             out["mode"] = None
         lc = self._lc()
+        out["lc_connected"] = int(getattr(lc, "link", None) is not None)
         out["lc_profile"] = lc.cfg.get("profile") if lc is not None else None
         fd = self._fd()
         fs = fd.status() if fd is not None else {}

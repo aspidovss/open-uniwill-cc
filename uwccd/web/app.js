@@ -2376,7 +2376,7 @@ const HIST = {
     nodata: "no data", marks: [["adapter", "Power adapter", "#ff6b6b"]] },
   clock: { name: "Clocks", unit: "MHz", max: 0, lines: [["cm", "CPU", "var(--cpu)"], ["gm", "GPU", "var(--gpu)"]],
     nodata: "no data" },
-  fans: { name: "Fans", unit: "rpm", max: 0, lines: [["cf", "CPU", "var(--cpu)"], ["gf", "GPU", "var(--gpu)"], ["fr", "Flydigi BS", "var(--acc)"]] },
+  fans: { name: "Fans", unit: "rpm", max: 0, lines: [["cf", "CPU", "var(--cpu)"], ["gf", "GPU", "var(--gpu)"], ["fr", "Flydigi BS", "var(--ram)"]] },
   cooler: { name: "Cooler", unit: "%", max: 100, lines: [["lf", "Cooler fan", "var(--acc)"], ["lpx", "Pump (V × 8)", "var(--warn)"]] },
 };
 const HIST_RANGES = [[60, "1 min"], [300, "5 min"], [900, "15 min"], [3600, "1 hour"], [86400, "24 hours"]];
@@ -2947,9 +2947,9 @@ const AU_METRIC = { cpu_power: "CPU power", gpu_power: "GPU power", total_power:
   gpu_temp: "GPU temperature", cpu_load: "CPU load", gpu_load: "GPU load", ram_load: "RAM load", ram_used: "RAM used",
   battery: "Battery charge", ac: "Power source",
   sys_profile: "System power profile", saver: "Battery saver (Windows)", mode: "Laptop mode", lc_profile: "Cooler profile",
-  fd_rpm: "Flydigi fan speed", fd_connected: "Flydigi cooler",
+  lc_connected: "Liquid cooling", fd_rpm: "Flydigi fan speed", fd_connected: "Flydigi cooler",
   rule: "Automation rule" };
-const AU_EQ = ["ac", "sys_profile", "saver", "fd_connected"];          // compared with "=": a choice instead of > / < and a number
+const AU_EQ = ["ac", "sys_profile", "saver", "lc_connected", "fd_connected"];          // compared with "=": a choice instead of > / < and a number
 const AU_STATE = ["mode", "lc_profile", "rule"];       // = / ≠ and a choice (a rule: is on / is not on)
 const AU_UNIT_S = { s: 1, min: 60, h: 3600 }, AU_UNIT_NAME = { s: "s", min: "min", h: "h" };
 const AU_UNIT = { cpu_power: "W", gpu_power: "W", total_power: "W", cpu_temp: "°C", gpu_temp: "°C", cpu_load: "%", gpu_load: "%", ram_load: "%", ram_used: "GB", battery: "%", fd_rpm: "rpm" };
@@ -2998,7 +2998,7 @@ function renderLoadRules(force) {                 // force: our own change, redr
         && (v !== "lc_profile" || (S.liquid && S.liquid.profiles) || c.metric === "lc_profile") && (v !== "rule" || auRules.length > 1 || c.metric === "rule")
         && (!v.startsWith("fd_") || fdAutoOn() || c.metric === v))
         .map(([v, n]) => [v, t(n)]), c.metric, v => {
-        if (AU_EQ.includes(v)) { c.op = "="; c.value = v === "saver" || v === "fd_connected" ? 1 : 0; }
+        if (AU_EQ.includes(v)) { c.op = "="; c.value = ["saver", "lc_connected", "fd_connected"].includes(v) ? 1 : 0; }
         else if (AU_STATE.includes(v)) { c.op = "="; c.value = v === "lc_profile" ? (((S.liquid || {}).profiles || [])[0] || {}).id || "default" : v === "rule" ? 0 : (S.power.mode ?? 0); }
         else if (AU_EQ.includes(c.metric) || AU_STATE.includes(c.metric)) { c.op = "<"; c.value = 30; }
         c.metric = v;
@@ -3009,7 +3009,7 @@ function renderLoadRules(force) {                 // force: our own change, redr
         ...(c.metric === "ac" ? [sel([[1, t("from the mains")], [0, t("on battery")]], c.value ? 1 : 0, v => { c.value = +v; })]
           : c.metric === "sys_profile" ? [sel(SYS_PROF.map((p, j) => [j, sysProfName(p)]), c.value, v => { c.value = +v; })]
           : c.metric === "saver" ? [sel([[1, t("on")], [0, t("off")]], c.value ? 1 : 0, v => { c.value = +v; })]
-          : c.metric === "fd_connected" ? [sel([[1, t("connected")], [0, t("not connected")]], c.value ? 1 : 0, v => { c.value = +v; })]
+          : ["lc_connected", "fd_connected"].includes(c.metric) ? [sel([[1, t("connected")], [0, t("not connected")]], c.value ? 1 : 0, v => { c.value = +v; })]
           : c.metric === "mode" ? [eqOp, sel(platModes().map(m => [m.id, t(m.name)]), c.value, v => { c.value = +v; })]
           : c.metric === "lc_profile" ? [eqOp, sel([...((S.liquid || {}).profiles || []).map(p => [p.id, lcName(p)]),
               ...(((S.liquid || {}).profiles || []).some(p => p.id === c.value) ? [] : [[c.value, c.value]])], c.value, v => { c.value = v; })]

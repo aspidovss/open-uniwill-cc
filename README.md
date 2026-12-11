@@ -167,6 +167,7 @@ projects; `0x10` and `0x1A` have been checked on real hardware. The level is sho
 | PHxT | `0x12`–`0x16` | PH4TRX1, PH4TUX1, PH4TQx1, PH6TRX1, PH6TQxx | known |
 | PHxA | `0x17`, `0x1701`–`0x1707` | PH4ARxx, PH4AUxx, PH4AXxx, PH6AQxx, PH6ARxx, PH6AGxx, PH4AUxf | known |
 | PHxP | `0x18`, `0x1801`–`0x180D` | PH4PRxx, PH4PUxx, PH4PGx1, PH4PGx2, PH6PRxx, PH6PGEx, PH6PG0x, PH6PG3x, PH6PG7x (also 150 W), PH4AQE3 | known |
+| — | `0x19` | MECHREVO Yaoshi16Super GM6IX8B | known |
 | service 1.2 | `0x1A` | MECHREVO Yaoshi (X6AR55xY), MECHREVO Kuangshi / Jiguang B2 (Jiguang X / Aurora X), XMG NEO 16 (E25) | **tested** (user reports, Linux and Windows, see below) |
 | any other Uniwill project with RamFan 1.5 | — | | experimental |
 
@@ -184,6 +185,7 @@ Uniwill one): only the experimental *Control Center 3.0 / Clevo* module ([docs/C
 | Laptop | CPU / GPU | Project | BIOS / EC | Linux | Windows |
 |---|---|---|---|---|---|
 | MAIBENBEN Tsunami Series | i9-12900HX / NVIDIA | `0x10` | N.1.23A14 / 1.13 | ✅ Ubuntu 24.04 | ✅ Windows 11 24H2 |
+| MECHREVO Yaoshi16Super GM6IX8B | i9-14900HX / RTX 4080 Laptop | `0x19` | N.1.10A13 / 1.15 | — | Windows 11: OEM and WMI reads matched on 34 EC registers. RGB keyboard 600B and light bar 7001 detected, LCT22002 connected. |
 | MECHREVO Aurora X (Kuangshi / Jiguang B2) — user reports | i7-13700HX / RTX 5060 | `0x1A` | N.1.25MRO33 / 1.31 | ✅ CachyOS, kernel 7.3 (kernel module `uwcc`): modes, power limits, monitoring; custom fan curves from 1.8.2.1 (the EC needs its Custom-mode flags `CUME` + `UFME`); one-zone RGB keyboard backlight (EC, colour + 5 levels) and the GPU fan speed from 1.8.1.1; battery protection held from 1.8.2.2 (waiting for confirmation) | ✅ Windows 11 (OEM driver): modes, fans, limits, monitoring; single-colour backlight from 1.6.4; BIOS-variable features not yet |
 | MECHREVO Yaoshi (X6AR55xY) — user reports | Core Ultra 9 275HX / RTX 5080, RTX 5070 Ti | `0x1A` | N.1.18MRO24 / 1.25, N.1.13MRO16 / 2.6 | ✅ Ubuntu 26.04 (kernel module `uwcc`): modes, Fan Boost, fan tables, power limits from the firmware table `SMRW` (from 1.7.3), cTGP / Dynamic Boost, battery, switches, liquid cooler LCT22002, per-key RGB keyboard and light bar | ✅ Windows 10 (OEM driver): self-check stage 2 all OK (modes, Fan Boost, limits, cTGP, battery, fan tables), liquid cooler LCT22002; per-key RGB keyboard ITE `600B` works from 1.6.7 |
 | XMG NEO 16 (E25) — user report | Core Ultra 9 275HX / NVIDIA | `0x1A` | N.1.33A27 / 2.11 | — | ✅ Windows 11 (OEM driver): per-key RGB keyboard ITE `600B` works from 1.6.7; front light bar ITE `7001` works with its own protocol from 1.8.2.4 (fully confirmed on Windows in 1.9.0.0; it did not light with the `7000` commands) |

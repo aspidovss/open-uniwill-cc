@@ -15,7 +15,7 @@ PROJECT_NAMES = {
 }
 # Names for the window only, for projects that are not in the tables of GCUService 1.0.2.70. project_name stays the
 # raw "0x.." for them: it names the folder of the saved fan curves and the backup check.
-DISPLAY_NAMES = {0x10: "MAIBENBEN Tsunami", 0x1A: "MECHREVO (project 0x1A)"}
+DISPLAY_NAMES = {0x10: "MAIBENBEN Tsunami", 0x19: "MECHREVO Yaoshi16Super GM6IX8B", 0x1A: "MECHREVO (project 0x1A)"}
 # Projects shared by several models (0x1A: Mechrevo Kuangshi / Jiguang B2, Yaoshi X6AR55xY, ...): the window shows
 # vendor + model from DMI instead of one fixed name.
 DMI_NAME_IDS = {0x1A}
@@ -144,6 +144,7 @@ class Platform:
             if product and product.lower() not in ("", "default string", "to be filled by o.e.m."):
                 self.display_name = " ".join(x for x in (vendor, product) if x)
         self.support = ("tested" if self.project_id in TESTED_IDS else
+                        "known" if self.project_id == 0x19 else
                         "experimental" if self.project_id in SERVICE_1_2_IDS or self.project_id not in PROJECT_NAMES else "known")
 
     def as_dict(self):

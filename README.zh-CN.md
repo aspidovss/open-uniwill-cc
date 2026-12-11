@@ -160,6 +160,7 @@ Uniwill 笔记本 Control Center**：
 | PHxT | `0x12`–`0x16` | PH4TRX1、PH4TUX1、PH4TQx1、PH6TRX1、PH6TQxx | 已知 |
 | PHxA | `0x17`、`0x1701`–`0x1707` | PH4ARxx、PH4AUxx、PH4AXxx、PH6AQxx、PH6ARxx、PH6AGxx、PH4AUxf | 已知 |
 | PHxP | `0x18`、`0x1801`–`0x180D` | PH4PRxx、PH4PUxx、PH4PGx1、PH4PGx2、PH6PRxx、PH6PGEx、PH6PG0x、PH6PG3x、PH6PG7x（亦有 150 W）、PH4AQE3 | 已知 |
+| — | `0x19` | MECHREVO Yaoshi16Super GM6IX8B | 已知 |
 | 服务 1.2 | `0x1A` | 机械革命耀世（X6AR55xY）、机械革命旷世 / 极光 B2（极光 X / Aurora X）、XMG NEO 16（E25） | **已测试**（用户报告，Linux 和 Windows，见下文） |
 | 任何其他带 RamFan 1.5 的 Uniwill 项目 | — | | 实验性 |
 
@@ -176,6 +177,7 @@ OEM 驱动，或通过[自检](docs/EC/Platforms.md)生成配置。
 | 笔记本 | CPU / GPU | 项目 | BIOS / EC | Linux | Windows |
 |---|---|---|---|---|---|
 | MAIBENBEN Tsunami 系列 | i9-12900HX / NVIDIA | `0x10` | N.1.23A14 / 1.13 | ✅ Ubuntu 24.04 | ✅ Windows 11 24H2 |
+| MECHREVO Yaoshi16Super GM6IX8B | i9-14900HX / RTX 4080 Laptop | `0x19` | N.1.10A13 / 1.15 | — | Windows 11：OEM 和 WMI 读取的 34 个 EC 寄存器数值一致。检测到 RGB 键盘 600B 和灯条 7001，已连接 LCT22002 水冷。 |
 | 机械革命 Aurora X（旷世 / 极光 B2）—— 用户报告 | i7-13700HX / RTX 5060 | `0x1A` | N.1.25MRO33 / 1.31 | ✅ CachyOS，内核 7.3（内核模块 `uwcc`）：模式、功耗限制、监控；自 1.8.2.1 起支持自定义风扇曲线（EC 需要自定义模式标志 `CUME` + `UFME`）；自 1.8.1.1 起支持单区 RGB 键盘背光（EC，颜色 + 5 级）和显卡风扇转速；自 1.8.2.2 起保持电池保护（等待确认） | ✅ Windows 11（OEM 驱动）：模式、风扇、限制、监控；自 1.6.4 起支持单色背光；BIOS 变量相关功能尚未支持 |
 | 机械革命耀世（X6AR55xY）—— 用户报告 | Core Ultra 9 275HX / RTX 5080、RTX 5070 Ti | `0x1A` | N.1.18MRO24 / 1.25、N.1.13MRO16 / 2.6 | ✅ Ubuntu 26.04（内核模块 `uwcc`）：模式、Fan Boost、风扇表、来自固件表 `SMRW` 的功耗限制（自 1.7.3 起）、cTGP / Dynamic Boost、电池、开关、水冷散热器 LCT22002、逐键 RGB 键盘和灯条 | ✅ Windows 10（OEM 驱动）：自检第 2 阶段全部正常（模式、Fan Boost、限制、cTGP、电池、风扇表）、水冷散热器 LCT22002；自 1.6.7 起支持逐键 RGB 键盘 ITE `600B` |
 | XMG NEO 16（E25）—— 用户报告 | Core Ultra 9 275HX / NVIDIA | `0x1A` | N.1.33A27 / 2.11 | — | ✅ Windows 11（OEM 驱动）：自 1.6.7 起支持逐键 RGB 键盘 ITE `600B`；前部灯条 ITE `7001` 自 1.8.2.4 起使用其自有协议工作（1.9.0.0 在 Windows 上完全确认；使用 `7000` 命令时不亮） |

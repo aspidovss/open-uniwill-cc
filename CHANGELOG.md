@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.9.4
+
+- **Platforms:** Recognize the MECHREVO Yaoshi16Super GM6IX8B (Uniwill project 0x19). The platform profile is based on a read-only Windows 11 diagnostic report.
+- **Automation:** Rules can check whether the liquid cooler is connected or disconnected and combine this with the existing Flydigi connection condition.
+- **Monitor:** The Flydigi BS fan-speed line and its legend use the same amber colour as RAM in the history chart.
+- **Documentation:** The English, Russian and Simplified Chinese READMEs describe the Android companion app and link to its downloads.
+
 ## 1.9.3.5
 
 - **Mobile APP:** Fixed the disabled checkbox for allowing phone shutdown and restart. The permission defaults to off.
