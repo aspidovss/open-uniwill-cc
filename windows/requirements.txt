@@ -3,4 +3,5 @@ pystray>=0.19
 Pillow>=10
 psutil>=5.9
 bleak>=0.22
+cryptography
 pyinstaller>=6.3

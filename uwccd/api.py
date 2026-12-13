@@ -743,6 +743,10 @@ class Handler(BaseHTTPRequestHandler):
                 s.on_poll_change("resume", None)
             elif path.startswith("/api/ec-access"):
                 return self._json(200, self._ec_access(path, b))
+            elif path == "/api/lc/wifi":
+                if self.ext_role != "internal" or self.lan or method != "POST":
+                    return self._json(403, {"error": "local Wi-Fi setup only"})
+                return self._json(200, {"result": s.liquid.provision_wifi(b)})
             elif path.startswith("/api/lc/"):
                 r = self._liquid(path[8:], b)
                 if r is not None:
@@ -770,7 +774,7 @@ class Handler(BaseHTTPRequestHandler):
         if op == "scan":
             return {"devices": lc.scan()}
         if op == "connect":
-            lc.connect(b["address"], b.get("access_key"))
+            lc.connect(b["address"], b.get("access_key"), b.get("remember_key", True) is True)
         elif op == "cwc":
             lc.cwc_control(b)
         elif op == "disconnect":

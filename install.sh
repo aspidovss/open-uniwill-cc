@@ -56,11 +56,11 @@ apt-get install -y -qq gir1.2-ayatanaappindicator3-0.1 >/dev/null 2>&1 \
   || warn "gir1.2-ayatanaappindicator3-0.1 is not available: no tray icon"
 if [ "$WITH_BT" = 1 ]; then
   # liquid cooler (XMG Oasis / LCT21001 / LCT22002) over Bluetooth LE
-  if apt-get install -y -qq bluez python3-bleak >/dev/null 2>&1; then
+  if apt-get install -y -qq bluez python3-bleak python3-cryptography >/dev/null 2>&1; then
     systemctl enable --now bluetooth.service 2>/dev/null || true
   else
     apt-get install -y -qq bluez python3-pip >/dev/null 2>&1 || true
-    pip3 install --break-system-packages -q bleak 2>/dev/null \
+    pip3 install --break-system-packages -q bleak cryptography 2>/dev/null \
       || warn "python3-bleak could not be installed — the liquid cooling page will be unavailable"
     systemctl enable --now bluetooth.service 2>/dev/null || true
   fi

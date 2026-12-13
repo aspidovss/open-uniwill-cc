@@ -1,6 +1,7 @@
 """CWC1.0 ESP32 Nordic UART session. All changes run on the cooler event loop."""
 import asyncio
 import hmac
+import os
 import subprocess
 import sys
 
@@ -38,15 +39,38 @@ def packet(cmd, enabled=0, a=0, b=0):
     return bytes([254, cmd, enabled, a, b, 0, 0, 239])
 
 
+class LoginError(ValueError):
+    pass
+
+
+def wifi_profile(body):
+    ssid, password = body.get("ssid"), body.get("password", "")
+    if not isinstance(ssid, str) or not isinstance(password, str) or "\0" in ssid + password:
+        raise ValueError("Invalid Wi-Fi credentials")
+    name, secret = ssid.encode(), password.encode()
+    if not 1 <= len(name) <= 32:
+        raise ValueError("SSID: 1–32 UTF-8 bytes")
+    if body.get("open") is True:
+        if secret:
+            raise ValueError("Open network requires an empty password")
+    elif not 8 <= len(secret) <= 63:
+        raise ValueError("Password: 8–63 UTF-8 bytes")
+    return bytes([2 if body.get("keep_ap", True) else 1, len(name)]) + name + secret
+
+
 class Session:
     def __init__(self, write):
         self.write = write
+        self.login_key = None
+        self.transfer = None
         self.lock = asyncio.Lock()
         self.pending = None
         self.closed = False
         self.ready = False
         self.flow_due = False
-        self.state = dict(pump=None, mask=0, busy=False, flow=None)
+        self.fill_stop = None
+        self.expected_pump = None
+        self.state = dict(pumpAuto=False, pump=None, mask=0, busy=False, flow=None)
         self.state.update(firmware=None, capabilities=None, wifiMode=None, stationConnected=None,
                           apEnabled=None, hasProfile=None, testing=None, ssid=None, ipSource=None, ip=None)
         self.ssid_parts = {}
@@ -55,11 +79,18 @@ class Session:
 
     def close(self):
         self.closed = True
+        self.login_key = None
+        if self.transfer is not None:
+            self.transfer.put_nowait(None)
         self.ready = False
         if self.pending and not self.pending[2].done():
             self.pending[2].set_exception(ConnectionError("CWC offline"))
 
     def notify(self, data):
+        if data and data[0] in (0xB0, 0xB3):
+            if self.transfer is not None:
+                self.transfer.put_nowait(data)
+            return
         if data[:2] == b"\xfe\x49":
             if not self.pending or self.pending[0] != 0x49 or not 4 <= len(data) <= 20:
                 return
@@ -91,6 +122,10 @@ class Session:
         elif cmd == 0x43:
             flags = data[2]
             pump = bool(flags & 2)
+            if pump != self.state["pump"] and pump != self.expected_pump:
+                self.state["pumpAuto"] = False
+                if self.fill_stop:
+                    self.fill_stop.set()
             self.flow_due |= pump != self.state["pump"]
             self.state.update(pump=pump, connected=bool(flags & 1), busy=bool(flags & 48))
             for name, bit, index in (("radiator", 4, 3), ("case", 8, 5)):
@@ -128,11 +163,12 @@ class Session:
 
     async def login(self, key):
         if not isinstance(key, str) or len(key) != 16 or not key.isascii():
-            raise ValueError("CWC1.0: enter the 16-character Access key")
+            raise LoginError("CWC1.0: enter the 16-character BLE key or Access key")
         nonce = await self.request(b"\xa0")
         auth = await self.request(b"\xa1" + hmac.digest(key.encode("ascii"), nonce[1:], "sha256")[:16])
         if auth[2] != 1:
-            raise ValueError("CWC1.0: invalid Access key")
+            raise LoginError("CWC1.0: invalid BLE key or Access key")
+        self.login_key = key.encode("ascii")
         caps = await self.request(packet(0x44))
         params = await self.request(packet(0x42))
         if caps[2] != 1 or params[2] != 1:
@@ -155,6 +191,54 @@ class Session:
             self.state.update(firmware=".".join(map(str, info[3:6])), capabilities=info[6])
             if info[6] & 1:
                 await self.network()
+
+    async def _wifi_reply(self, timeout=5):
+        msg = await asyncio.wait_for(self.transfer.get(), timeout)
+        if msg is None:
+            raise ConnectionError("CWC disconnected")
+        errors = {2: "Invalid or expired Wi-Fi transfer", 3: "Check BLE key", 4: "CWC busy or storage unavailable"}
+        if len(msg) >= 2 and msg[0] == 0xB3 and msg[1] in errors:
+            raise ValueError(errors[msg[1]])
+        return msg
+
+    async def _upload(self, profile):
+        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+        await self.write(bytes([0xB0]))
+        challenge = await self._wifi_reply()
+        if len(challenge) != 13 or challenge[0] != 0xB0:
+            raise ValueError("Invalid CWC challenge")
+        salt = os.urandom(16)
+        cipher = AESGCM(hmac.digest(self.login_key, salt, "sha256"))
+        body = salt + cipher.encrypt(challenge[1:], profile, b"CWC-WIFI-1")
+        for offset in range(0, len(body), 18):
+            chunk = body[offset:offset+18]
+            await self.write(bytes([0xB1, offset]) + chunk)
+            if await self._wifi_reply() != bytes([0xB3, 0, offset + len(chunk)]):
+                raise ValueError("Invalid CWC fragment acknowledgement")
+        await self.write(bytes([0xB2]))
+        if await self._wifi_reply() != bytes([0xB3, 1, 0]):
+            raise ValueError("CWC did not accept the profile")
+
+    async def provision(self, body):
+        profile = wifi_profile(body)
+        if self.transfer is not None:
+            raise ValueError("Wi-Fi setup in progress")
+        async with self.lock:
+            if self.closed or self.fill_stop or not (self.state["capabilities"] or 0) & 32:
+                raise ValueError("CWC Wi-Fi setup unavailable")
+            self.transfer = asyncio.Queue()
+            try:
+                await asyncio.wait_for(self._upload(profile), 15)
+                result = await self._wifi_reply(35)
+                if len(result) != 7 or result[0] != 0xB3 or result[1] not in (5, 6):
+                    raise ValueError("Invalid CWC Wi-Fi result")
+                return "saved" if result[1] == 5 else "restored"
+            except (asyncio.TimeoutError, ConnectionError):
+                return "unknown"
+            finally:
+                self.transfer = None
+                if not self.closed:
+                    await self.network()
 
     async def network(self, mode=None):
         caps = self.state["capabilities"]
@@ -179,6 +263,7 @@ class Session:
                     self.state["ssid"] = None
 
     def pause(self):
+        self.state["pumpAuto"] = False
         for name in self.channels:
             self.state[name]["auto"] = False
 
@@ -194,10 +279,37 @@ class Session:
                 self.flow_due = True
                 raise
 
-    async def control(self, body, automatic=False):
+    async def fill(self, progress):
+        async with self.lock:
+            original = self.state["pump"]
+            self.fill_stop = asyncio.Event()
+        try:
+            for i in range(8):
+                progress(i + 1)
+                for on, seconds in ((False, 0.5), (True, 5.5), (False, 2.5)):
+                    if self.fill_stop.is_set():
+                        return
+                    await self.control(dict(channel="pump", value=on), filling=True)
+                    try:
+                        await asyncio.wait_for(self.fill_stop.wait(), seconds)
+                        return
+                    except asyncio.TimeoutError:
+                        pass
+        finally:
+            try:
+                if not self.closed:
+                    await self.control(dict(channel="pump", value=original), filling=True)
+            finally:
+                self.fill_stop = None
+
+    async def control(self, body, automatic=False, filling=False):
         async with self.lock:
             name = body["channel"]
             value = body["value"]
+            if self.fill_stop and not filling and name != "network":
+                if automatic:
+                    return
+                raise ValueError("Stop coolant filling first")
             caps = self.state["capabilities"] or 0
             if name == "network":
                 if self.state["capabilities"] is None:
@@ -226,18 +338,27 @@ class Session:
                 if automatic and not channel["auto"]:
                     return
                 if body.get("auto") is True:
+                    if self.state.get("controlMode") in ("off", "manual", "high", "medium", "low"):
+                        self.state["controlMode"] = "auto"
                     channel["auto"] = True
                     return
                 if type(value) is not int or not 0 <= value <= 100 or type(body.get("on")) is not bool:
                     raise ValueError("CWC fan range")
                 low = channel["minimum"]
                 target = low + ((100-low)*value + 50)//100
-                if automatic and channel["on"] and target == channel["target"]:
+                if automatic and channel["on"] == body["on"] and (not body["on"] or target == channel["target"]):
                     return
                 channel["auto"] = automatic
-                channel["expected"] = (body["on"], target)
+                channel["expected"] = (body["on"], target if body["on"] else channel["target"])
                 data = packet(self.channels[name], body["on"], target)
             elif name == "pump" and type(value) is bool:
+                if automatic and (not self.state["pumpAuto"] or self.state["pump"] == value):
+                    return
+                if not filling:
+                    self.state["pumpAuto"] = automatic
+                if filling and self.state["pump"] == value:
+                    return
+                self.expected_pump = value
                 data = packet(0x1c, value)
             elif name == "ir" and type(value) is int and 0 <= value <= 21:
                 data = packet(0x41, bool(value), value, int(4 <= value <= 9))
@@ -251,5 +372,6 @@ class Session:
                 await self.sync()
                 raise ValueError("CWC timeout, state refreshed") from None
             finally:
+                self.expected_pump = None
                 if channel:
                     channel.pop("expected", None)

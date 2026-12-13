@@ -119,39 +119,82 @@ class BleakLink:
 
     def __init__(self):
         import bleak  # noqa: F401  (ImportError -> feature unavailable)
+        self.cached = None
         self.bleak = bleak
         self.client = None
 
-    async def scan(self, timeout=8.0):
-        found = await self.bleak.BleakScanner.discover(timeout=timeout, return_adv=True, scanning_mode='active')
-        out = []
-        for dev, adv in found.values():
-            name = getattr(adv, "local_name", None) or dev.name or ""
-            if model_of(name):
-                out.append({"address": dev.address, "name": name, "rssi": getattr(adv, "rssi", None),
-                            "model": model_of(name)})
-        return sorted(out, key=lambda d: -(d["rssi"] or -999))
+    async def scan(self, publish, devices, timeout=10):
+        found = {}
+        advertised = set()
+
+        def observe(dev, adv):
+            address = dev.address.upper()
+            local = adv.local_name
+            if model_of(local):
+                advertised.add(address)
+                name = local
+            elif address in advertised:
+                name = found[address]["name"]
+            elif model_of(dev.name):
+                name = dev.name
+            elif address in found:
+                name = found[address]["name"]
+            else:
+                return
+            devices[address] = (time.monotonic(), dev, name)
+            item = dict(address=address, name=name, model=model_of(name), rssi=adv.rssi)
+            if found.get(address) != item:
+                found[address] = item
+                publish(sorted(found.values(), key=lambda d: -(d["rssi"] or -999)))
+
+        for _ in range(2):
+            async with self.bleak.BleakScanner(detection_callback=observe, scanning_mode="active"):
+                await asyncio.sleep(timeout)
+            if found:
+                break
+        return sorted(found.values(), key=lambda d: -(d["rssi"] or -999))
 
     async def connect(self, address, on_notify, on_lost):
-        dev = await self.bleak.BleakScanner.find_device_by_address(address, timeout=10.0)
-        if dev is None:
-            raise LookupError("cooler not found — is it powered on and within range?")
-        client = self.bleak.BleakClient(dev, disconnected_callback=lambda _c: on_lost(), timeout=15.0)
-        await asyncio.wait_for(client.connect(), 20)
-        try:
-            await client.start_notify(UART_RX, lambda _s, data: on_notify(bytes(data)))
-        except BaseException:
-            await client.disconnect()
-            raise
-        self.client = client
-        return dev.name or ""
+        cached = self.cached
+        for attempt in range(2):
+            if cached and time.monotonic() - cached[0] < 45:
+                _, dev, name = cached
+                cached = None
+            else:
+                names = []
+                def match(device, adv):
+                    if device.address.upper() != address.upper():
+                        return False
+                    name = adv.local_name if model_of(adv.local_name) else device.name
+                    if not model_of(name):
+                        return False
+                    names.append(name)
+                    return True
+                dev = await self.bleak.BleakScanner.find_device_by_filter(match, timeout=8, scanning_mode="active")
+                if not dev:
+                    raise LookupError("No matching cooler advertisement")
+                name = names[-1]
+            client = self.bleak.BleakClient(dev, disconnected_callback=lambda c: on_lost() if c is self.client else None, timeout=12)
+            try:
+                await asyncio.wait_for(client.connect(), 14)
+                if not client.services.get_characteristic(UART_TX) or not client.services.get_characteristic(UART_RX):
+                    raise LookupError("Cooler UART service missing")
+                await client.start_notify(UART_RX, lambda _s, data: on_notify(bytes(data)))
+                self.client = client
+                return name
+            except BaseException as exc:
+                await client.disconnect()
+                if not isinstance(exc, Exception) or attempt:
+                    if isinstance(exc, asyncio.TimeoutError):
+                        raise ConnectionError("Cooler GATT connection timeout") from exc
+                    raise
 
     @property
     def connected(self):
         return bool(self.client and self.client.is_connected)
 
     async def write(self, data):
-        await asyncio.wait_for(self.client.write_gatt_char(UART_TX, bytes(data)), 5)
+        await asyncio.wait_for(self.client.write_gatt_char(UART_TX, bytes(data), response=True if data[0] in (0xB0, 0xB1, 0xB2) else None), 5)
 
     async def disconnect(self):
         c, self.client = self.client, None
@@ -253,6 +296,9 @@ class LiquidCooler:
         self.status_ = "idle"
         self.error = None
         self.scan_result = []
+        self._devices = {}
+        self._scan_task = self._opening = None
+        self._generation = 0
         self.suspended = False
         self._stop = False
         self._next_try = 0.0
@@ -358,11 +404,14 @@ class LiquidCooler:
             active_link = self.link
             try:
                 if self.link is None:
-                    if (not self._connect_lock.locked() and self.cfg["enabled"] and self.cfg["address"] and not self.suspended
+                    if (not self._scan_task and not self._connect_lock.locked() and self.cfg["enabled"] and self.cfg["address"] and not self.suspended
                             and time.monotonic() >= self._next_try):
                         try:
+                            generation = self._generation
                             await self._connect(self.cfg["address"])
                         except Exception as e:  # noqa: BLE001
+                            if generation != self._generation:
+                                continue
                             self.error = str(e) or type(e).__name__
                             self.status_ = "idle"
                             self._next_try = time.monotonic() + self._backoff
@@ -370,7 +419,7 @@ class LiquidCooler:
                             self._backoff = min(self._backoff * 2, 120.0)
                             self._changed()
                 elif self.cwc:
-                    if self.cwc.ready:
+                    if self.cwc.ready and self.priming is None:
                         await self._cwc_tick(self.cwc)
                 elif self.priming is None:
                     await self._apply_speed()
@@ -394,38 +443,115 @@ class LiquidCooler:
                 await session.sync()
         if not session.state["connected"]:
             raise ConnectionError("CWC offline")
-        temp = self._sample_temp()
-        if session.ready and temp is not None and not self.no_temps():
-            _, curve = self._curve_for("auto", None)
-            for name in session.channels:
-                if session.state[name]["auto"]:
-                    await session.control(dict(channel=name, value=round(LCV.fan_at(curve, temp)), on=True), True)
+        state = session.state
+        if not session.ready or not (state["pumpAuto"] or any(state[n]["auto"] for n in session.channels)):
+            self._sample_temp()
+            return
+        if state["pump"] and not self.cur[1]:
+            self._pump_on_since = self._now()
+        self.cur = (self.cur[0], 7 if state["pump"] else 0)
+        mode = state.get("controlMode", "auto")
+        fan, pump = self.target(mode)
+        self.cur = (fan, self.cur[1])
+        if state["pumpAuto"]:
+            await session.control(dict(channel="pump", value=bool(pump)), True)
+        for name in session.channels:
+            if state[name]["auto"]:
+                await session.control(dict(channel=name, value=fan, on=mode != "off"), True)
+
+    def cwc_snapshot(self):
+        session = self.cwc
+        if not session or not session.ready:
+            return None
+        return session, copy.deepcopy(session.state)
+
+    def cwc_mode(self, mode, restore=None):
+        session = self.cwc
+        if not session or not session.ready or (restore and restore[0] is not session):
+            return
+
+        async def apply():
+            state = session.state
+            if restore:
+                old = restore[1]
+                if state["pumpAuto"] and not old["pumpAuto"]:
+                    await session.control(dict(channel="pump", value=old["pump"]))
+                previous = old["radiator"]
+                if state["radiator"]["auto"] and not previous["auto"]:
+                    low = previous["minimum"]
+                    position = round(100 * (previous["target"] - low) / max(1, 100 - low))
+                    await session.control(dict(channel="radiator", on=previous["on"], value=max(0, position)))
+                if state.get("controlMode") == "manual":
+                    state["pumpAuto"] = old["pumpAuto"]
+                    for name in session.channels:
+                        state[name]["auto"] = old[name]["auto"]
+                state["controlMode"] = old.get("controlMode", "auto")
+            else:
+                state["controlMode"] = mode
+                if mode == "manual":
+                    session.pause()
+                    return
+                state["radiator"]["auto"] = state["radiator"]["available"]
+                state["pumpAuto"] = True
+            self._idle, self._idle_mark = False, None
+            self._settled = self._pending = self.curve_key = None
+            self._temps.clear()
+
+        self.call(apply())
+        self._wake_up()
+
+    def provision_wifi(self, body):
+        session = self.cwc
+        if session is None or not self.connected:
+            raise ValueError("CWC offline")
+        if body.get("address") != self.cfg["address"]:
+            raise ValueError("CWC selection changed")
+        return self.call(session.provision(body), timeout=75)
 
     def cwc_control(self, body):
         session = self.cwc
         if session is None or not self.connected:
             raise ValueError("CWC offline")
+        if session.transfer is not None:
+            raise ValueError("Wi-Fi setup in progress")
         self.call(session.control(body))
         self._wake_up()
 
-    async def _connect(self, address, key=None):
+    async def _connect(self, address, key=None, remember=True):
+        generation = self._generation
         async with self._connect_lock:
+            if generation != self._generation:
+                raise ConnectionError("Connection cancelled")
             if self.link is not None:
                 await self._disconnect()
-            await self._open_link(address, key)
+            if generation != self._generation:
+                raise ConnectionError("Connection cancelled")
+            self._opening = asyncio.create_task(self._open_link(address, key, remember))
+            try:
+                await self._opening
+            except asyncio.CancelledError:
+                raise ConnectionError("Connection cancelled") from None
+            except cwc.LoginError:
+                self.cfg["enabled"] = False
+                self._save()
+                if not key:
+                    await asyncio.to_thread(cwc.credential, address, "")
+                self.error = "Check BLE key or Access key"
+                if not any(d["address"] == address for d in self.scan_result):
+                    self.scan_result.append(dict(address=address, name="CWC1.0", model="CWC1.0", rssi=None))
+                raise
+            finally:
+                self._opening = None
 
-    async def _open_link(self, address, key):
+    async def _open_link(self, address, key, remember):
         self.status_ = "connecting"
         self.error = None
         self._changed()
         link = self.factory()
-        name = await link.connect(address, lambda data: self._notify_threadsafe(data) if self.link is link else None,
-                                  lambda: self._lost_threadsafe() if self.link is link else None)
-        known = next((d["name"] for d in self.scan_result if d["address"] == address), None)
-        if not known and address == self.cfg.get("address"):
-            known = self.cfg.get("name")
-        if model_of(known) == "CWC1.0" or key:
-            name = "CWC1.0"
+        if isinstance(link, BleakLink):
+            link.cached = self._devices.pop(address.upper(), None)
+        name = await link.connect(address, lambda data: self._notify_threadsafe(data, link),
+                                  lambda: self._lost_threadsafe(link))
         self._reset_runtime()
         self.link = link
         self.name, self.model = name, model_of(name)
@@ -442,15 +568,18 @@ class LiquidCooler:
             if self.cwc:
                 secret = key or await asyncio.to_thread(cwc.credential, address)
                 await self.cwc.login(secret)
-                if key:
+                if not remember:
+                    self.cwc.state["saved"] = False
+                elif key:
                     self.cwc.state["saved"] = bool(await asyncio.to_thread(cwc.credential, address, key))
                 else:
                     self.cwc.state["saved"] = True
+                self.cwc.state["saveFailed"] = remember and not self.cwc.state["saved"]
             if self.link is not link or not link.connected:
                 raise ConnectionError("cooler disconnected")
             self.status_ = "connected"
             self._set_ec_flag(True)
-            log.info("cooler connected: %s [%s] fw %s", name, address, self.fw or "?")
+            log.info("cooler connected: %s [%s] fw %s", name, address[-5:], self.fw or "?")
             if not self.cwc:
                 await self._apply_rgb()
                 await self._apply_speed(force=True)
@@ -480,12 +609,12 @@ class LiquidCooler:
             except Exception as e:  # noqa: BLE001
                 log.warning("EC 0x7C7: %s", e)
 
-    def _lost_threadsafe(self):
+    def _lost_threadsafe(self, link):
         if self.loop and not self.loop.is_closed():
-            self.loop.call_soon_threadsafe(lambda: asyncio.ensure_future(self._lost_link("link lost")))
+            self.loop.call_soon_threadsafe(lambda: asyncio.ensure_future(self._lost_link("link lost", link)))
 
-    async def _lost_link(self, why):
-        if self.link is None:
+    async def _lost_link(self, why, source=None):
+        if self.link is None or (source is not None and source is not self.link):
             return
         link, self.link = self.link, None
         self._cancel_tasks()
@@ -493,6 +622,8 @@ class LiquidCooler:
             await link.disconnect()
         except Exception:  # noqa: BLE001
             pass
+        if self.link is not None:
+            return
         self._set_ec_flag(False)
         self._reset_runtime()
         self.status_ = "idle"
@@ -541,14 +672,14 @@ class LiquidCooler:
                 raise ConnectionError("cooler is not connected")
             await self.link.write(data)
 
-    def _notify_threadsafe(self, data):
+    def _notify_threadsafe(self, data, link):
         if self.loop and not self.loop.is_closed():
-            self.loop.call_soon_threadsafe(self._on_notify, data)
+            self.loop.call_soon_threadsafe(lambda: self._on_notify(data) if self.link is link else None)
 
     def _on_notify(self, data):
         if not data:
             return
-        if self.cwc and data[0] in (0xFE, 0xA0):
+        if self.cwc and data[0] in (0xFE, 0xA0, 0xB0, 0xB3):
             self.cwc.notify(data)
             return
         if data[0] == 0xFE:
@@ -766,10 +897,10 @@ class LiquidCooler:
                 return cp
         return pump
 
-    def target(self):
+    def target(self, mode=None):
         """(fan %, pump V) for the current mode. Pump 0 = off."""
         c = self.cfg
-        m = c["mode"]
+        m = mode or c["mode"]
         self.ec_target = None
         laptop_mode = self.mode_fn()
         self._emergency = False
@@ -854,6 +985,23 @@ class LiquidCooler:
         if mk2 and mode != "static":
             await self._write(frame(RGB_FX, 1, r, g, b, RGB_MODES[mode]))
 
+    async def _prime_cwc(self, session):
+        def progress(step):
+            self.priming = step
+            self._changed()
+
+        try:
+            await session.fill(progress)
+        except Exception as exc:
+            self.error = str(exc) or "CWC filling failed"
+            log.warning("CWC filling: %s", self.error)
+        finally:
+            if self.cwc is session:
+                self.priming = None
+                self._prime_task = None
+                self._wake.set()
+                self._changed("prime_done")
+
     async def _prime(self):
         """InputWaterMode: 8 cycles of pump off 0.5 s / 100 % at 8 V 5.5 s / off 2.5 s, fan 50 %."""
         try:
@@ -883,53 +1031,94 @@ class LiquidCooler:
             self._changed("prime_done")
 
     # -- public API (called from HTTP threads) --------------------------------------------------------
+    async def _stop_discovery(self):
+        self._generation += 1
+        for task in (self._scan_task, self._opening):
+            if task and not task.done():
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+
     def scan(self):
         async def run():
-            self.status_ = "scanning" if self.link is None else self.status_
+            await self._stop_discovery()
+            self._devices.clear()
+            self.scan_result = []
+            self.error = None
+            if self.link is None:
+                self.status_ = "scanning"
             self._changed()
+            adapter = self.factory()
+            def publish(results):
+                if self._scan_task is task:
+                    self.scan_result = results
+                    self._changed()
+            scan = adapter.scan(publish, self._devices) if isinstance(adapter, BleakLink) else adapter.scan()
+            task = self._scan_task = asyncio.create_task(scan)
             try:
-                self.scan_result = await self.factory().scan()
-            except Exception as e:  # noqa: BLE001     shown on the card with the hint to power-cycle the cooler
-                self.error = str(e) or type(e).__name__
+                results = await task
+                if self._scan_task is task:
+                    self.scan_result = results
+                    self.error = None
+                return results
+            except asyncio.CancelledError:
+                return self.scan_result
+            except Exception as exc:
+                self.error = str(exc) or type(exc).__name__
                 raise
             finally:
-                if self.status_ == "scanning":
-                    self.status_ = "idle"
-                self._changed()
-            return self.scan_result
+                if self._scan_task is task:
+                    self._scan_task = None
+                    if self.status_ == "scanning":
+                        self.status_ = "idle"
+                    self._changed()
         return self.call(run(), timeout=30)
 
-    def connect(self, address, key=None):
-        address = str(address).strip()
+    def connect(self, address, key=None, remember=True):
+        address = str(address).strip().upper()
         if not re.fullmatch(r"[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}", address):
             raise ValueError("bad Bluetooth address")
 
         async def run():
+            await self._stop_discovery()
             self.suspended = False
             try:
-                await self._connect(address, key)
-            except Exception:
+                await self._connect(address, key, remember)
+            except Exception as exc:
                 self.status_ = "idle"
+                self.error = str(exc) or type(exc).__name__
                 self._changed()
                 raise
-            self.cfg.update(enabled=True, address=address)
+            self.cfg.update(enabled=self.cwc is None or self.cwc.state["saved"], address=address)
             self._save()
-        self.call(run(), timeout=60)
+        self.call(run(), timeout=90)
 
     def disconnect(self, forget=False):
         async def run():
             self.cfg["enabled"] = False
-            if forget:
-                if model_of(self.cfg["name"]) == "CWC1.0" and self.cfg["address"]:
-                    await asyncio.to_thread(cwc.credential, self.cfg["address"], "")
-                self.cfg["address"] = self.cfg["name"] = None
-            self._save()
-            await self._disconnect()
+            await self._stop_discovery()
+            address = self.cfg.get("address")
+            try:
+                if forget:
+                    self.cfg["address"] = self.cfg["name"] = None
+                    self.scan_result = []
+                    self._devices.clear()
+                    self.error = None
+                    self.status_ = "idle"
+                    self._next_try = 0
+                    self._lost_once = False
+                self._save()
+            finally:
+                await self._disconnect()
+                if forget and address:
+                    await asyncio.to_thread(cwc.credential, address, "")
+                self._changed()
         self.call(run(), timeout=15)
 
-    def configure(self, b):
+    def configure(self, b, *, apply_cwc=True):
         c = copy.deepcopy(self.cfg)
         if "mode" in b:
+            if self.cwc and apply_cwc and b["mode"] not in ("auto", "laptop", "manual"):
+                raise ValueError("CWC supports Automatic, Follow the laptop and Manual")
             if b["mode"] not in MODES:
                 raise ValueError("mode")
             if b["mode"] == "ec" and not self.ec_table:
@@ -1014,6 +1203,8 @@ class LiquidCooler:
             self.cfg = c
             self._save()
         if self.loop and self.link is not None:
+            if apply_cwc and self.cwc and "mode" in b:
+                self.cwc_mode(c["mode"])
             if rgb_changed:
                 self.call(self._apply_rgb(), timeout=10)
             self._wake_up()
@@ -1035,14 +1226,15 @@ class LiquidCooler:
     def curves_snapshot(self):
         """The curves and the profile now (Automation: a rule puts them back when it ends)."""
         with self.lock:
-            return copy.deepcopy(self.cfg.get("curves")), self.cfg.get("profile")
+            return copy.deepcopy(self.cfg.get("curves")), self.cfg.get("profile"), LCV.behaviour_of(self.cfg)
 
     def curves_restore(self, snap):
-        curves, prof = snap
+        curves, prof, behaviour = snap
         with self.lock:
             c = copy.deepcopy(self.cfg)
             c["curves"] = LCV.clamp_curves(curves, c["pump_running"] if c.get("pump_custom") else LCV.DEFAULT_RUNNING)
             c["profile"] = prof
+            c.update(behaviour)
             self.cfg = c
             self._save()
         self._wake_up()
@@ -1077,18 +1269,24 @@ class LiquidCooler:
         self._changed("boost", which=which, on=self.cfg[key])
 
     def prime(self, stop=False):
-        if self.cwc:
-            raise ValueError('CWC has no priming mode')
         async def run():
             if stop:
-                if self._prime_task:
+                if self.cwc and self.cwc.fill_stop:
+                    self.cwc.fill_stop.set()
+                elif self._prime_task:
                     self._prime_task.cancel()
+                    self.priming = None
                 return
-            if self.link is None:
+            if not self.connected:
                 raise ConnectionError("cooler is not connected")
             if self._prime_task and not self._prime_task.done():
                 return
-            self._prime_task = asyncio.create_task(self._prime())
+            if self.cwc:
+                self.priming = 0
+                self.error = None
+                self._prime_task = asyncio.create_task(self._prime_cwc(self.cwc))
+            else:
+                self._prime_task = asyncio.create_task(self._prime())
         self.call(run(), timeout=10)
 
     def suspend(self):
@@ -1120,7 +1318,7 @@ class LiquidCooler:
             "error": self.error, "error_hint": error_hint(self.error),
             "name": self.name or c.get("name"), "model": self.model, "generation": MODELS.get(self.model),
             "fw": (state and state["firmware"]) or self.fw, "fw_raw": self.fw_raw,
-            "fan": state["radiator"]["applied"] if state else self.cur[0], "pump": self.cur[1], "flow": self.flow, "priming": self.priming,
+            "fan": state["radiator"]["applied"] if state else self.cur[0], "pump": None if state else self.cur[1], "flow": self.flow, "priming": self.priming,
             "guard": self.guard, "laptop_mode_fan": LAPTOP_MODE_FAN,
             "temp": self.temp, "tier": self.tier, "ec_target": self.ec_target,
             "temp_avg": self.temp_avg, "pump_idle": self._idle,

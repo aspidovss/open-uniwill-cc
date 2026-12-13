@@ -780,6 +780,8 @@ class LoadRules:
                 "fan_boost": False if alt is not None else bool(self.svc.power.option.get("FanBoostEnable"))}
         if lc is not None:
             snap["lc_mode"] = lc.cfg.get("mode")
+            if hasattr(lc, "cwc_snapshot"):
+                snap["cwc"] = lc.cwc_snapshot()
             if hasattr(lc, "curves_snapshot"):
                 snap["lc_curves"] = lc.curves_snapshot()
         fd = self._fd()
@@ -838,7 +840,7 @@ class LoadRules:
             if pid:
                 out["lc_profile"] = pid
             m = r.get("lc_mode")
-            if m and lc.cfg.get("mode") != m:
+            if m and (lc.cfg.get("mode") != m or getattr(lc, "cwc", None)):
                 lc.configure({"mode": m})
                 log.info("load rule: cooler mode %s", m)
             if m:
@@ -921,7 +923,12 @@ class LoadRules:
                     lc.curves_restore(sv["lc_curves"])
                     back["lc_profile"] = did["lc_profile"]
                 if did.get("lc_mode") and sv.get("lc_mode") and lc.cfg.get("mode") == did["lc_mode"]:
-                    lc.configure({"mode": sv["lc_mode"]})
+                    if getattr(lc, "cwc", None):
+                        lc.configure({"mode": sv["lc_mode"]}, apply_cwc=False)
+                        if sv.get("cwc"):
+                            lc.cwc_mode(sv["lc_mode"], sv["cwc"])
+                    else:
+                        lc.configure({"mode": sv["lc_mode"]})
                     back["lc_mode"] = sv["lc_mode"]
             except (KeyError, ValueError) as e:
                 log.warning("load rule: liquid cooler back: %s", e)

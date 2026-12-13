@@ -558,5 +558,16 @@ svg.lc-curve text.draglbl{font-size:16px}
 .fd-curve-actions{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 14px;margin:0 0 12px}
 .fd-curve-actions .chk{margin:0}#fd-curve-state{flex:1;color:var(--warn)}
 
-#lc-ui:not(.cwc-active) > #cwc-panel, #lc-ui.cwc-active > #cwc-panel ~ * { display: none; }
+#lc-ui:not(.cwc-active) > #cwc-panel, #lc-ui.cwc-active > #cwc-panel ~ *:not(#lc-curves-card):not(#lc-service), #lc-ui.cwc-active #lc-service > :last-child { display: none; }
 #cwc-panel h3 { margin-top: 16px; }
+#lc-ui.cwc-active #lc-service { grid-template-columns: 1fr; }
+.cwc-modes { margin-bottom: 16px; }
+.cwc-modes .choice { text-align: left; color: inherit; font: inherit; }
+
+dialog.cwc-login { margin: auto; width: min(440px, 92vw); color: var(--fg); background: var(--bg2); }
+.cwc-login::backdrop { background: rgba(0,0,0,.45); }
+.cwc-login p { color: var(--fg); line-height: 1.5; }
+.cwc-login form { display: grid; gap: 14px; }
+.cwc-login input[type=text], .cwc-login input[type=password] { width: 100%; padding: 10px; background: var(--bg1); color: var(--fg); border: 1px solid var(--line); border-radius: 8px; }
+.cwc-login input::placeholder { color: var(--muted); opacity: 1; }
+.cwc-login .row { justify-content: flex-end; }

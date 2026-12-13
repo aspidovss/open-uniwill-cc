@@ -295,9 +295,9 @@ function onMonitor(m) {
     g.append(gauge(t("Memory"), m.memory.usage, "%", 100, `${(m.memory.used_mb / 1024).toFixed(1)} / ${(m.memory.total_mb / 1024).toFixed(1)} ${t("GB")}`));
   }
   const fb = $("#fan-bars"); fb.innerHTML = "";
-  const bar = (cls, name, duty, rpm) => h("div", { class: "bar " + cls },       // duty null: only rpm known (Leishen)
-    h("div", { class: "top" }, h("span", {}, name), h("span", { class: "muted" }, duty == null ? `${rpm} ${t("rpm")}` : `${duty}% · ${rpm} ${t("rpm")}`)),
-    h("div", { class: "track" }, h("div", { class: "fill", style: `width:${Math.min(100, duty == null ? Math.round((rpm || 0) / 60) : duty)}%` })));
+  const bar = (cls, name, duty, rpm) => monitorBar(cls, name,
+    duty == null ? `${rpm} ${t("rpm")}` : `${duty}% · ${rpm} ${t("rpm")}`,
+    duty ?? Math.round((rpm || 0) / 60));
   fb.append(bar("cpu", t("Processor fan"), m.fans.cpu_duty, m.fans.cpu_rpm));
   if (m.fans.gpu_duty != null || m.fans.gpu_rpm != null) fb.append(bar("gpu", t("Graphics card fan"), m.fans.gpu_duty, m.fans.gpu_rpm));
   fdMonitor(m.flydigi, fb, bar);                                                  // 1.8.2.8
@@ -335,6 +335,12 @@ function fdMonitor(f, fb, bar) {
 }
 $("#fd-pill").addEventListener("click", () => $(`#nav a[data-page="flydigi"]`)?.click());
 // liquid cooler summary on the Monitor page (the full controls are on the Liquid cooling page)
+function monitorBar(cls, name, value, percent) {
+  return h("div", { class: "bar " + cls },
+    h("div", { class: "top" }, h("span", {}, name), h("span", { class: "muted" }, value)),
+    h("div", { class: "track" }, h("div", { class: "fill", style: `width:${Math.min(100, percent)}%` })));
+}
+
 function renderMonLc() {
   const box = $("#mon-lc-body"); if (!box || !S) return;
   const L = S.liquid || {}, c = L.config || {};
@@ -349,8 +355,9 @@ function renderMonLc() {
     return;
   }
   if (L.cwc) {
-    box.append(h("b", {}, L.name), h("p", {}, cwcSummary(L.cwc)),
-      h("p", {}, t("Cooler fan") + " · " + L.fan + "% PWM"));
+    box.append(h("b", {}, L.name),
+      monitorBar("pump", t("Pump"), t(L.cwc.pump ? "On" : "Off"), L.cwc.pump ? 100 : 0),
+      monitorBar("radiator", t("Cooler fan"), `PWM ${L.fan}%`, L.fan));
     return;
   }
   const mode = LC_MODES.find(x => x.id === c.mode);
@@ -1614,6 +1621,7 @@ const LC_MODES = [
   { id: "low", row: 2, name: "Low", desc: "Fan 25 %, pump 7 V. Quiet." },
   { id: "off", row: 2, name: "Off", desc: "Fan and pump stopped, lighting stays." },
 ];
+const CWC_MODES = LC_MODES.filter(m => ["auto", "laptop", "manual"].includes(m.id));
 const LC_CURVE_NAME = { common: "Common", office: "Office", gaming: "Gaming", turbo: "Turbo", custom: "Custom" };
 const LC_PROFILE_NAME = { default: "Default", quiet: "Quiet", balanced: "Balanced", performance: "Performance" };
 const LC_FX = { static: "Static", breathe: "Breathe", rainbow: "Rainbow", breathe_rainbow: "Breathing rainbow",
@@ -1630,16 +1638,19 @@ function cwcText(en, ru, zh) {
 }
 
 function connectCooler(d) {
-  const connect = access_key => lcPost("connect", { address: d.address, access_key }, t("Connected to {0}", d.name));
+  const connect = (access_key, remember_key) => lcPost("connect", { address: d.address, access_key, remember_key }, t("Connected to {0}", d.name));
   if (d.model !== "CWC1.0") return connect();
   const key = h("input", { type: "password", autocomplete: "off", minlength: 16, maxlength: 16, placeholder: "Access key" });
-  const dialog = h("dialog", { class: "card" }, h("h3", {}, d.name + " · " + d.address),
-    h("p", {}, cwcText("Enter the 16-character USB Access key or leave blank to use the saved key.",
-      "Введите 16 символов Access key из USB-монитора или оставьте поле пустым для сохранённого ключа.",
-      "输入 USB 串口显示的 16 位 Access key，留空使用已保存的密钥。")),
-    h("form", { class: "row", method: "dialog", onsubmit: () => connect(key.value) }, key,
+  const remember = h("input", { type: "checkbox", checked: true });
+  const dialog = h("dialog", { class: "card cwc-login" }, h("h3", {}, d.name + " · " + d.address),
+    h("p", {}, cwcText("Enter your 16-character BLE key or USB Access key. Leave blank to use the saved key.",
+      "Введите BLE-ключ или Access key из USB-монитора (16 символов). Для сохранённого ключа оставьте поле пустым.",
+      "输入 16 位 BLE 密钥或 USB 串口显示的 Access key，留空使用已保存的密钥。")),
+    h("form", { method: "dialog", onsubmit: () => connect(key.value, remember.checked) }, key,
+      h("label", { class: "chk" }, remember, cwcText("Remember key", "Запомнить ключ", "记住密钥")),
+      h("div", { class: "row" },
       h("button", { class: "btn" }, t("Connect")),
-      h("button", { type: "button", class: "btn ghost", onclick: () => dialog.close() }, t("Cancel"))));
+      h("button", { type: "button", class: "btn ghost", onclick: () => dialog.close() }, t("Cancel")))));
   dialog.onclose = () => dialog.remove();
   document.body.append(dialog);
   dialog.showModal();
@@ -1651,10 +1662,63 @@ function cwcSummary(state) {
     (state.flow === 2 ? t("Normal") : t("off"));
 }
 
-let cwcPolling = false;
+let cwcPolling = false, cwcUploading = false;
+
+function setupCwcWifi() {
+  const ssid = h("input", { type: "text", required: true, autocomplete: "off", value: S.liquid.cwc.ssid || "" });
+  const password = h("input", { type: "password", required: true, autocomplete: "new-password" });
+  const open = h("input", { type: "checkbox", onchange: () => {
+    password.disabled = open.checked;
+    password.value = "";
+  } });
+  const keep = h("input", { type: "checkbox", checked: true });
+  const status = h("p", { role: "status" });
+  const submit = h("button", { class: "btn" }, t("Connect"));
+  const close = h("button", { type: "button", class: "btn ghost", onclick: () => dialog.close() }, t("Close"));
+  const form = h("form", { autocomplete: "off" },
+    h("label", {}, "SSID · 2.4 GHz", ssid),
+    h("label", {}, cwcText("Password", "Пароль", "密码"), password),
+    h("label", { class: "chk" }, open, cwcText("Open network", "Сеть без пароля", "开放网络")),
+    h("label", { class: "chk" }, keep, cwcText("Keep access point", "Оставить точку доступа", "保留热点")),
+    status, h("div", { class: "row" }, submit, close));
+  const address = S.liquid.config.address;
+  const dialog = h("dialog", { class: "card cwc-login" }, h("h3", {}, "CWC1.0 · Wi-Fi"), form);
+  dialog.oncancel = e => { if (cwcUploading) e.preventDefault(); };
+  dialog.onclose = () => { password.value = ""; dialog.remove(); };
+  form.onsubmit = async e => {
+    e.preventDefault();
+    if (cwcUploading) return;
+    if (!S.liquid.cwc || S.liquid.config.address !== address) return dialog.close();
+    const length = v => new TextEncoder().encode(v).length;
+    if (length(ssid.value) > 32 || (!open.checked && (length(password.value) < 8 || length(password.value) > 63))) {
+      status.textContent = cwcText("SSID: 1–32 bytes. Password: 8–63 bytes.", "SSID: 1–32 байта. Пароль: 8–63 байта.", "SSID：1–32 字节，密码：8–63 字节。");
+      return;
+    }
+    cwcUploading = true;
+    for (const field of form.elements) field.disabled = true;
+    status.textContent = cwcText("Connecting…", "Подключение…", "正在连接…");
+    const unknown = cwcText("Result unknown. Check the board’s network status.", "Результат неизвестен. Проверьте состояние сети платы.", "结果未知，请检查网络状态。");
+    try {
+      const request = api("lc/wifi", { address, ssid: ssid.value, password: password.value, open: open.checked, keep_ap: keep.checked });
+      password.value = "";
+      const result = await request;
+      status.textContent = result.result === "saved" ? t("Saved") : result.result === "restored" ?
+        cwcText("Connection failed. Previous settings restored.", "Подключение не удалось. Прежние настройки восстановлены.", "连接失败，已恢复原设置。") : unknown;
+    } catch (err) {
+      status.textContent = err.status === 400 ? errText(err.message) : unknown;
+    } finally {
+      cwcUploading = false;
+      for (const field of form.elements) field.disabled = false;
+      password.disabled = open.checked;
+      await refresh();
+    }
+  };
+  document.body.append(dialog);
+  dialog.showModal();
+}
 setInterval(async () => {
   const state = S?.liquid?.cwc;
-  if (!state || cwcPolling || document.hidden || !$("#page-liquid").classList.contains("active")) return;
+  if (!state || cwcUploading || cwcPolling || document.hidden || !$("#page-liquid").classList.contains("active")) return;
   if (state.capabilities != null && !(state.capabilities & 1)) return;
   cwcPolling = true;
   try {
@@ -1693,6 +1757,8 @@ function cwcNetwork(panel, state, toggle, send) {
       "Подключите компьютер к точке доступа платы.", "请将电脑连接到开发板热点。")));
   }
   const actions = h("div", { class: "row wrap" });
+  if (caps & 32) actions.append(h("button", { class: "btn", onclick: setupCwcWifi },
+    cwcText("Set up Wi-Fi over Bluetooth", "Настроить Wi-Fi через Bluetooth", "通过蓝牙设置 Wi-Fi")));
   if (caps & 4) actions.append(h("button", { class: "btn ghost", disabled: !state.ip || ![1, 2].includes(state.ipSource),
     onclick: () => act(async () => {
       const tab = window.open("about:blank", "_blank");
@@ -1718,16 +1784,34 @@ function cwcNetwork(panel, state, toggle, send) {
     "打开设置将暂停两条风扇曲线。更新后请手动恢复。")));
 }
 
+function renderFilling(L) {
+  const pr = L.priming;
+  $("#lc-prime-bar").style.width = pr != null ? `${Math.round(pr / 8 * 100)}%` : "0";
+  $("#lc-prime").textContent = pr != null ? t("Stop ({0}/8)", pr) : t("Start");
+  $("#lc-prime").disabled = !L.connected;
+  $("#cwc-panel").inert = !!L.cwc && pr != null;
+}
+
 function renderCwc(L) {
   const state = L.cwc, panel = $("#cwc-panel");
   if (lcDrag || (panel.contains(document.activeElement) && document.activeElement.type === "range")) return;
   const send = (channel, value, extra = {}) => lcPost("cwc", { channel, value, ...extra });
   panel.replaceChildren(h("h3", {}, "ESP32" + (state.emulation ? " · " + cwcText("Simulation", "Эмуляция", "模拟") : "")));
-  if (!state.saved) panel.append(h("p", { class: "warn-text" }, cwcText("Key storage unavailable. Enter the key again after disconnect.",
+  if (state.saveFailed) panel.append(h("p", { class: "warn-text" }, cwcText("Key storage unavailable. Enter the key again after disconnect.",
     "Хранилище ключей недоступно. После отключения потребуется повторный ввод.", "无法保存密钥，断开后请重新输入。")));
   const toggle = (label, checked, onchange, disabled = false) => h("label", { class: "chk" },
     h("input", { type: "checkbox", checked, disabled, onchange }), label);
   cwcNetwork(panel, state, toggle, send);
+  const modes = h("div", { class: "choices cwc-modes" });
+  const selected = state.pumpAuto || state.radiator.auto || state.case.auto ? state.controlMode || "auto" : "manual";
+  for (const mode of CWC_MODES) {
+    const active = selected === mode.id;
+    const desc = mode.id === "manual" ? cwcText("Set fan PWM and switch the pump on or off.",
+      "Задайте ШИМ вентиляторов и включите или выключите помпу.", "设置风扇 PWM 和水泵开关。") : t(mode.desc);
+    modes.append(h("button", { class: "choice" + (active ? " on" : ""), "aria-pressed": String(active),
+      onclick: () => lcPost("config", { mode: mode.id }) }, h("h4", {}, t(mode.name)), h("p", {}, desc)));
+  }
+  panel.append(h("h3", {}, t("Cooling mode")), modes);
   panel.append(toggle(cwcSummary(state), state.pump, e => send("pump", e.target.checked)));
   for (const [name, title] of [["radiator", t("Cooler fan")], ["case", cwcText("Enclosure fan", "Обдув корпуса", "机箱风扇")]]) {
     const f = state[name];
@@ -1741,7 +1825,14 @@ function renderCwc(L) {
       toggle(t("Automatic"), f.auto, e => send(name, value, { on: f.on, auto: e.target.checked }), !f.available)),
       h("label", { class: "slider" }, h("span", {}, "PWM " + f.applied + "%"), slider, output));
   }
-  panel.append(h("h3", {}, t("Automatic")), lcFanEditor(structuredClone(L.curves.common), "common", false, L));
+  const manual = selected === "manual";
+  $("#lc-curves-card").classList.toggle("hidden", manual);
+  if (!manual) {
+    drawCurves(L);
+    if (!$("#lc-calm").contains(document.activeElement)) drawCalm(L);
+  }
+  renderFilling(L);
+  if (L.error) panel.append(h("p", { class: "warn-text" }, errText(L.error)));
   const grid = h("div", { style: "display:grid;grid-template-columns:repeat(3,1fr);gap:6px;max-width:360px" });
   const labels = ["On","AUTO","Off","S+","M+","☀ +","S−","M−","☀ −"];
   const colors = ["#ef4444","#22c55e","#a855f7","#eab308","#f97316","#ef4444","#f54a18","#3978ff","#a855f7","#dc145c","#22c55e","#fff"];
@@ -1758,7 +1849,8 @@ function renderLiquid() {
   const L = S.liquid; if (!L) return;
   const pill = $("#lc-pill");
   pill.classList.toggle("hidden", !L.connected);
-  if (L.connected) { pill.textContent = L.cwc ? "💧 " + cwcSummary(L.cwc) : `💧 ${L.pump ? L.pump + " V" : t("pump off")} · ${t("fan")} ${L.fan ?? "—"}%`; pill.className = "lc-pill " + (L.flow === "fault" ? "bad" : "ok"); }
+  pill.style.whiteSpace = L.cwc ? "nowrap" : "";
+  if (L.connected) { pill.textContent = L.cwc ? `${t("Pump")} ${t(L.cwc.pump ? "On" : "Off")} · PWM ${L.fan}%` : `💧 ${L.pump ? L.pump + " V" : t("pump off")} · ${t("fan")} ${L.fan ?? "—"}%`; pill.className = "lc-pill " + (L.flow === "fault" ? "bad" : "ok"); }
   $("#lc-na").classList.toggle("hidden", L.available);
   $("#lc-ui").classList.toggle("hidden", !L.available);
   if (!L.available) return;
@@ -1788,6 +1880,7 @@ function renderLiquid() {
   $("#lc-bt").classList.toggle("hidden", L.connected || L.error_hint !== "bluetooth_off");
   // scan results
   const f = $("#lc-found"); f.innerHTML = "";
+  if (L.error && !c.address && !L.connected) f.append(h("p", { class: "warn-text" }, errText(L.error)));
   for (const d of L.scan || []) {
     const cur = L.connected && d.address === c.address;
     f.append(h("div", { class: "lc-dev" }, h("div", {}, h("b", {}, d.name), h("div", { class: "muted tiny", style: "margin:0" }, `${d.address} · RSSI ${d.rssi ?? "?"} dBm`)),
@@ -1802,7 +1895,6 @@ function renderLiquid() {
   }
   const live = $("#lc-live"); live.innerHTML = "";
   const kpi = (k, v, cls) => h("div", { class: "card kpi" }, h("div", { class: "k" }, k), h("div", { class: "v " + (cls || "") }, v));
-  const dim = !L.connected;
   live.append(kpi(t("Cooler fan"), L.connected && L.fan != null ? `${L.fan}%` : "—"),
     kpi(t("Pump"), L.connected && L.pump != null ? (L.pump ? `${L.pump} V` : t("off")) : "—"),
     kpi(t("Coolant flow"), L.connected ? t(FLOW[L.flow] || L.flow) + (L.guard ? " · " + t("guard 11 V") : "") : "—", L.connected ? "flow-" + L.flow : ""),
@@ -1840,10 +1932,7 @@ function renderLiquid() {
     onclick: () => lcPost("config", { rgb: { on: true, color: col } }) }));
   $("#lc-color").value = rgbHex(c.rgb.color);
   // priming + options
-  const pr = L.priming;
-  $("#lc-prime-bar").style.width = pr != null ? `${Math.round(pr / 8 * 100)}%` : "0";
-  $("#lc-prime").textContent = pr != null ? t("Stop ({0}/8)", pr) : t("Start");
-  $("#lc-prime").disabled = dim;
+  renderFilling(L);
   $("#lc-guard").checked = c.flow_guard !== false;
   const hw = S.hwoc || {};
   $("#lc-hwoc-box").classList.toggle("hidden", !hw.supported);
@@ -2137,7 +2226,8 @@ function lcCurrentLaptopKey() { return ({ 0: "office", 1: "gaming", 2: "turbo", 
 function lcSet(L, key) { const cs = L.curves[key]; return cs || L.curves.common; }
 function lcPostCurve(key, set) { return act(() => api("lc/config", { curves: { [key]: set } })); }
 function drawCurves(L) {
-  const c = L.config, laptop = c.mode === "laptop";
+  const c = L.cwc ? { ...L.config, mode: L.cwc.controlMode || "auto" } : L.config;
+  const laptop = c.mode === "laptop";
   if (!laptop || !L.curve_keys.includes(lcTab)) lcTab = laptop ? lcTab : "common";
   // profile row
   const sel = $("#lc-prof"); sel.innerHTML = "";
@@ -2165,6 +2255,10 @@ function drawCurves(L) {
   $("#lc-curves-title").textContent = laptop ? t("Curves — Follow the laptop") : c.mode === "ec" ? t("Curves — view only (Controller: used when the EC publishes no targets)") : t("Curves — Automatic");
   $("#lc-curves-hint").textContent = laptop ? t("The cooler uses the curve of the laptop's current mode (●) if it has its own (✎), otherwise the common curve. The common curve is also the curve of the Automatic mode.")
     : t("The fan follows the curve between its points. Pump: one point per allowed voltage — drag it to the temperature it starts at (a step down waits until 3 °C below it); drag Off to the right to stop the pump below that temperature (Stop the pump when it is cool).");
+  if (L.cwc) $("#lc-curves-hint").textContent = cwcText(
+    "The fan curve sets the slider position. The pump switches on for any nonzero profile voltage. Drag Off to set the idle threshold.",
+    "Кривая вентилятора задаёт положение ползунка. Любое ненулевое напряжение профиля включает помпу. Перетащите точку «Выкл» для настройки порога остановки.",
+    "风扇曲线控制滑块位置。配置中任何非零电压均会开启水泵。拖动关闭点设置停泵阈值。");
   const src = pick ? pick.curves : L.curves;
   const key = own && src[lcTab] ? lcTab : "common";
   const set = JSON.parse(JSON.stringify(src[key] || src.common));
@@ -2312,12 +2406,15 @@ function lcSlotsToSteps(slots, run) {            // start temperatures -> curve 
   return out;
 }
 function lcPumpEditor(set, key, readonly, L) {
-  const W = 640, H = 230, run = S.liquid.pump_running || [7, 8, 11], lv = [0, ...run];
+  const relay = S.liquid.cwc;
+  const run = relay ? [1] : S.liquid.pump_running || [7, 8, 11];
+  const W = 640, H = 230, lv = [0, ...run];
+  const pumpLabel = v => relay ? t(v ? "On" : "Off") : v ? `${v} V` : t("Off");
   const P = lcPlot(W, H, 0, lv.length - 1), svg = lcSvg(W, H), yi = v => Math.max(0, lv.indexOf(v));
   const slots = lcPumpSlots(set.pump, run);
   const pb = lcPickBeh(S.liquid), pi = { ...((pb && pb.pump_idle) || S.liquid.config.pump_idle || {}) };
   let off = pi.enabled ? pi.off_below : null;
-  lcAxes(svg, P, lv.map((v, i) => [i, v ? `${v} V` : t("Off")]));
+  lcAxes(svg, P, lv.map((v, i) => [i, pumpLabel(v)]));
   const path = lcEl("polyline", { class: "line pump" + (readonly === true ? " ro" : "") }); svg.append(path);
   const dots = lcEl("g", {}); svg.append(dots);
   const ro = readonly === true ? " ro" : readonly ? " pv" : "";
@@ -2341,7 +2438,7 @@ function lcPumpEditor(set, key, readonly, L) {
       const x = Math.max(k ? slots[k] : LCX0, o);
       const d = lcEl("circle", { cx: P.x(x), cy: P.y(k + 1), r: 7, class: "pt gpu" + (k ? "" : " fixed") + ro });
       d.dataset.i = k;
-      d.append(lcEl("title", {}, k ? `${v} V ${t("from")} ${slots[k]} °C` : `${v} V ${t("from the start")}`));
+      d.append(lcEl("title", {}, k ? `${v} V ${t("from")} ${slots[k]} °C` : `${pumpLabel(v)} ${t("from the start")}`));
       if (k && slots[k] > Math.max(LCX0, o) && slots[k] < LCX1 && !(lcDrag && lcDrag.svg === svg && +lcDrag.i === k)) dots.append(lcEl("text", { x: P.x(x) - 10, y: P.y(k + 1) - 10, "text-anchor": "end" }, `${slots[k]}°`));
       dots.append(d);
     });
@@ -2381,9 +2478,9 @@ function lcPumpEditor(set, key, readonly, L) {
     };
     svg.addEventListener("pointerup", end); svg.addEventListener("pointercancel", end);
   }
-  if (L && L.pump != null) lcSensorDots(L).forEach((d, k) => {
-    const v = d.main ? L.pump : off != null && d.temp < off ? 0 : lcPumpAt(set, d.temp);
-    lcCross(svg, P, d.temp, Math.max(0, yi(v)), `${d.who ? d.who + " " : ""}${d.temp} °C · ${v ? v + " V" : t("off")}`, k > 0);
+  if (L && (relay || L.pump != null)) lcSensorDots(L).forEach((d, k) => {
+    const v = d.main ? (relay ? Number(relay.pump) : L.pump) : off != null && d.temp < off ? 0 : lcPumpAt(set, d.temp);
+    lcCross(svg, P, d.temp, yi(relay && v ? 1 : v), `${d.who ? d.who + " " : ""}${d.temp} °C · ${pumpLabel(v)}`, k > 0);
   });
   return h("div", { class: "lc-ed" }, h("h4", {}, t("Pump")), svg);
 }
@@ -2449,7 +2546,9 @@ function drawCalm(L) {
     line(t("Temperature"), src, h("span", { class: "muted tiny" }, t("GPU: while the graphics card sleeps, the CPU is used"))),
     line(t("Raise the speed after"), num(k, "delay_up", 0, 300, t("s"), top("delay_up")), h("span", { class: "muted tiny" }, t("at once from 95 °C or when the curve asks 25 % more"))),
     line(t("Lower the speed after"), num(k, "delay_down", 0, 300, t("s"), top("delay_down"))),
-    chk(k, "smooth", t("Smooth: average the temperature over 10 s, change the fan by 10 % and the pump by one voltage step at a time"), top("smooth")),
+    chk(k, "smooth", L.cwc ? cwcText("Smooth: average temperature over 10 s and adjust fan speed in steps of 10%.",
+      "Сглаживание: средняя температура за 10 с, изменение скорости вентилятора шагами по 10 %.",
+      "平滑：取 10 秒平均温度，风扇速度每次调整 10%。") : t("Smooth: average the temperature over 10 s, change the fan by 10 % and the pump by one voltage step at a time"), top("smooth")),
     h("h4", {}, t("Stop the pump when it is cool")),
     chk(pi, "enabled", t("Stop the pump at low load (the cooler fan keeps following the curve)"), idle));
   if (pi.enabled) box.append(
@@ -3182,7 +3281,7 @@ function renderLoadRules(force) {                 // force: our own change, redr
     const act1b = h("div", { class: "row wrap au-line" }, ...(S.alt ? [] : [h("span", {}, t("Fan Boost")),          // Uniwill only
       sel([["keep", t("keep it")], ["on", t("turn on")], ["off", t("turn off")]], r.fan_boost, v => { r.fan_boost = v; })]),
       ...(S.liquid && S.liquid.profiles ? [h("span", { class: S.alt ? "" : "au-sep" }, t("Liquid cooler")),
-        sel([["", t("keep its mode")], ...LC_MODES.map(m => [m.id, t(m.name)])], r.lc_mode ?? "", v => { r.lc_mode = v || null; }),
+        sel([["", t("keep its mode")], ...((S.liquid.cwc || S.liquid.model === "CWC1.0") ? CWC_MODES : LC_MODES).map(m => [m.id, t(m.name)])], r.lc_mode ?? "", v => { r.lc_mode = v || null; }),
         sel([["", t("keep its curves")], ...S.liquid.profiles.map(p => [p.id, p.builtin ? t(LC_PROFILE_NAME[p.id] || p.name) : p.name])],
           r.lc_profile ?? "", v => { r.lc_profile = v || null; })] : []),
       ...(fdAutoOn() || r.fd_mode ? [h("span", { class: "au-sep" }, t("Flydigi cooler")),       // 1.8.2.7

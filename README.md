@@ -31,7 +31,7 @@ An open replacement for the **Uniwill "Control Center"** (5.52.x) of Uniwill-bas
 **Linux** and **Windows**: performance modes, fan curves, CPU/GPU power limits, RGB keyboard and light bar, battery
 care, hardware switches — plus:
 
-- Experimental support for controlling custom liquid cooling systems over BLE with the ESP32-based [**CWC1.0**](https://github.com/aspidovss/esp32-custom-water-cooling) controller. Enter the 16-character USB Access key under Liquid cooling. Flow is simulated from the pump relay and cannot detect a blockage. Firmware 1.1.0 adds Wi-Fi, access point controls and web updates. Opening settings pauses both fan curves. Restarting the board turns off the pump and fans.
+- Experimental support for controlling custom liquid cooling systems over BLE with the ESP32-based [**CWC1.0**](https://github.com/aspidovss/esp32-custom-water-cooling) controller. Enter the 16-character BLE key or original USB Access key under Liquid cooling. Standard firmware 1.2.0 supports encrypted setup of 2.4 GHz Wi-Fi over Bluetooth. You can keep the access point enabled. Flow is simulated from the pump relay and cannot detect a blockage. Firmware 1.1.0 adds Wi-Fi, access point controls and web updates. Opening settings pauses both fan curves. Restarting the board turns off the pump and fans.
 - **XMG Oasis** liquid cooler and its twins (LCT21001 / LCT22002) over Bluetooth: curves, pump limits, lighting;
 - **Flydigi BS1 / BS2 / BS2 Pro / BS3 / BS3 Pro** laptop coolers over Bluetooth LE or USB: five own temperature
   curves, fixed speed, gears, lighting (a port of [THRM](https://github.com/TIANLI0/THRM) by Tianli);

@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.9.4.4
+
+- **CWC1.0 Standard 1.2.0:** Set up 2.4 GHz Wi-Fi over BLE with encrypted credentials and choose whether to keep the access point. Use the custom BLE key or the original Access key.
+- **Liquid cooling:** Improved rediscovery after forgetting a device, live scan results and recovery from stale Bluetooth connections.
+
+## 1.9.4.3
+
+- **Pairing:** Choose whether to remember the CWC access key. The pairing dialog now follows the interface theme.
+- **CWC1.0:** Choose Automatic, Follow the laptop or Manual. Coolant filling pulses the pump eight times and restores its previous state on completion or stop.
+- **Automation:** CWC1.0 uses liquid cooler profiles, shared and per-mode fan curves and the pump idle threshold. The pump relay treats any nonzero voltage as on.
+
+- **CWC1.0:** The sidebar shows pump status and radiator fan PWM on one line. The monitor displays separate bars for the pump relay and applied fan PWM.
+
 ## 1.9.4.2
 
 - **CWC1.0:** Firmware 1.1.0 adds Wi-Fi and access point controls, network status, a link to web settings and OTA, and a confirmed ESP32 restart.
