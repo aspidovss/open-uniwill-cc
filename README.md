@@ -42,7 +42,7 @@ care, hardware switches — plus:
 - **sensor history**, a diagnostic report, built-in help, an external API for scripts and Home Assistant;
 - The **Android app** pairs over your local network by QR code. Monitor temperatures and fan speeds, switch performance modes and adjust lighting from your phone. [Download the app](https://github.com/aspidovss/open-uniwill-cc-mobile-app/releases)
 - the interface in **English, Russian and Simplified Chinese** (any other language is one JSON file).
-- Experimental support for controlling custom liquid cooling systems over BLE with the ESP32-based [**CWC1.0**](https://github.com/aspidovss/esp32-custom-water-cooling) controller. 
+- Support for controlling custom liquid cooling systems over BLE with the ESP32-based [**CWC1.0**](https://github.com/aspidovss/esp32-custom-water-cooling) controller. 
 
 **Everything runs in a standalone background service** (`uwccd`, systemd on Linux, a Windows service): it applies
 your settings at boot and after sleep and keeps the fan curves, power limits, the liquid cooler, the Flydigi cooler
