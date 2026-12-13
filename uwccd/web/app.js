@@ -1637,6 +1637,17 @@ function cwcText(en, ru, zh) {
   return LANG === "ru" ? ru : LANG.startsWith("zh") ? zh : en;
 }
 
+function cwcReveal(input, show, hide) {
+  const button = h("button", { class: "btn ghost sm", type: "button", "aria-pressed": "false" }, show);
+  button.onclick = () => {
+    const visible = input.type === "password";
+    input.type = visible ? "text" : "password";
+    button.textContent = visible ? hide : show;
+    button.setAttribute("aria-pressed", String(visible));
+  };
+  return button;
+}
+
 function connectCooler(d) {
   const connect = (access_key, remember_key) => lcPost("connect", { address: d.address, access_key, remember_key }, t("Connected to {0}", d.name));
   if (d.model !== "CWC1.0") return connect();
@@ -1647,6 +1658,7 @@ function connectCooler(d) {
       "Введите BLE-ключ или Access key из USB-монитора (16 символов). Для сохранённого ключа оставьте поле пустым.",
       "输入 16 位 BLE 密钥或 USB 串口显示的 Access key，留空使用已保存的密钥。")),
     h("form", { method: "dialog", onsubmit: () => connect(key.value, remember.checked) }, key,
+      cwcReveal(key, cwcText("Show key", "Показать ключ", "显示密钥"), cwcText("Hide key", "Скрыть ключ", "隐藏密钥")),
       h("label", { class: "chk" }, remember, cwcText("Remember key", "Запомнить ключ", "记住密钥")),
       h("div", { class: "row" },
       h("button", { class: "btn" }, t("Connect")),
@@ -1667,7 +1679,11 @@ let cwcPolling = false, cwcUploading = false;
 function setupCwcWifi() {
   const ssid = h("input", { type: "text", required: true, autocomplete: "off", value: S.liquid.cwc.ssid || "" });
   const password = h("input", { type: "password", required: true, autocomplete: "new-password" });
+  const reveal = cwcReveal(password, cwcText("Show password", "Показать пароль", "显示密码"),
+    cwcText("Hide password", "Скрыть пароль", "隐藏密码"));
   const open = h("input", { type: "checkbox", onchange: () => {
+    if (password.type === "text") reveal.click();
+    reveal.disabled = open.checked;
     password.disabled = open.checked;
     password.value = "";
   } });
@@ -1677,7 +1693,7 @@ function setupCwcWifi() {
   const close = h("button", { type: "button", class: "btn ghost", onclick: () => dialog.close() }, t("Close"));
   const form = h("form", { autocomplete: "off" },
     h("label", {}, "SSID · 2.4 GHz", ssid),
-    h("label", {}, cwcText("Password", "Пароль", "密码"), password),
+    h("label", {}, cwcText("Password", "Пароль", "密码"), password), reveal,
     h("label", { class: "chk" }, open, cwcText("Open network", "Сеть без пароля", "开放网络")),
     h("label", { class: "chk" }, keep, cwcText("Keep access point", "Оставить точку доступа", "保留热点")),
     status, h("div", { class: "row" }, submit, close));
@@ -1694,6 +1710,7 @@ function setupCwcWifi() {
       status.textContent = cwcText("SSID: 1–32 bytes. Password: 8–63 bytes.", "SSID: 1–32 байта. Пароль: 8–63 байта.", "SSID：1–32 字节，密码：8–63 字节。");
       return;
     }
+    if (password.type === "text") reveal.click();
     cwcUploading = true;
     for (const field of form.elements) field.disabled = true;
     status.textContent = cwcText("Connecting…", "Подключение…", "正在连接…");
@@ -1709,7 +1726,7 @@ function setupCwcWifi() {
     } finally {
       cwcUploading = false;
       for (const field of form.elements) field.disabled = false;
-      password.disabled = open.checked;
+      reveal.disabled = password.disabled = open.checked;
       await refresh();
     }
   };
@@ -1718,7 +1735,7 @@ function setupCwcWifi() {
 }
 setInterval(async () => {
   const state = S?.liquid?.cwc;
-  if (!state || cwcUploading || cwcPolling || document.hidden || !$("#page-liquid").classList.contains("active")) return;
+  if (!state || cwcService !== "wifi" || cwcUploading || cwcPolling || document.hidden || !$("#page-liquid").classList.contains("active")) return;
   if (state.capabilities != null && !(state.capabilities & 1)) return;
   cwcPolling = true;
   try {
@@ -1784,7 +1801,27 @@ function cwcNetwork(panel, state, toggle, send) {
     "打开设置将暂停两条风扇曲线。更新后请手动恢复。")));
 }
 
+const cwcTabs = ["fill", "ir", "wifi"];
+let cwcService = "fill";
+function selectCwcService(name) {
+  cwcService = name;
+  for (const id of cwcTabs) {
+    const tab = $("#cwc-" + id + "-tab");
+    const active = name === id;
+    $("#" + tab.getAttribute("aria-controls")).classList.toggle("hidden", !active);
+    tab.classList.toggle("on", active);
+    tab.setAttribute("aria-pressed", String(active));
+  }
+}
+for (const id of cwcTabs) $("#cwc-" + id + "-tab").onclick = () => selectCwcService(id);
+
 function renderFilling(L) {
+  $("#cwc-service-tabs").classList.toggle("hidden", !L.cwc);
+  $("#lc-fill-panel h3").classList.toggle("hidden", !!L.cwc);
+  $("#cwc-ir-tab").textContent = cwcText("IR remote", "ИК-пульт", "红外遥控");
+  $("#cwc-ir-tab").disabled = L.priming != null;
+  $("#cwc-wifi-tab").disabled = L.priming != null;
+  selectCwcService(!L.cwc || L.priming != null ? "fill" : cwcService);
   const pr = L.priming;
   $("#lc-prime-bar").style.width = pr != null ? `${Math.round(pr / 8 * 100)}%` : "0";
   $("#lc-prime").textContent = pr != null ? t("Stop ({0}/8)", pr) : t("Start");
@@ -1801,7 +1838,9 @@ function renderCwc(L) {
     "Хранилище ключей недоступно. После отключения потребуется повторный ввод.", "无法保存密钥，断开后请重新输入。")));
   const toggle = (label, checked, onchange, disabled = false) => h("label", { class: "chk" },
     h("input", { type: "checkbox", checked, disabled, onchange }), label);
-  cwcNetwork(panel, state, toggle, send);
+  const wifi = $("#cwc-wifi-panel");
+  wifi.replaceChildren();
+  cwcNetwork(wifi, state, toggle, send);
   const modes = h("div", { class: "choices cwc-modes" });
   const selected = state.pumpAuto || state.radiator.auto || state.case.auto ? state.controlMode || "auto" : "manual";
   for (const mode of CWC_MODES) {
@@ -1840,8 +1879,9 @@ function renderCwc(L) {
     grid.append(h("button", { class: "btn ghost", disabled: state.busy || !(state.mask & (1 << i)),
       onclick: () => send("ir", i+1) }, labels[i] || h("span", { style: "color:" + colors[i-9] }, "● "), " " + (i+1)));
   }
-  panel.append(h("h3", {}, cwcText("IR remote", "ИК-пульт", "红外遥控")), grid);
-  if (state.busy) panel.append(h("button", { class: "btn", onclick: () => send("ir", 0) }, t("Stop")));
+  const remote = $("#cwc-ir-panel");
+  remote.replaceChildren(grid);
+  if (state.busy) remote.append(h("button", { class: "btn", onclick: () => send("ir", 0) }, t("Stop")));
 }
 
 function renderLiquid() {

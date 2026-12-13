@@ -367,10 +367,19 @@
 
         <div class="grid g2" id="lc-service">
           <div class="card">
-            <h3 data-i>Coolant filling</h3>
-            <p class="muted" data-i>After refilling, run the cycle to push air out of the loop: the pump is pulsed 8 times (about 70 seconds), then your settings are restored.</p>
-            <div class="row between"><div class="bar" style="flex:1;margin:0"><div class="track"><div class="fill" id="lc-prime-bar" style="width:0"></div></div></div>
-              <button class="btn" id="lc-prime" data-i>Start</button></div>
+            <div class="seg hidden" id="cwc-service-tabs">
+              <button id="cwc-fill-tab" aria-controls="lc-fill-panel" data-i>Coolant filling</button>
+              <button id="cwc-ir-tab" aria-controls="cwc-ir-panel"></button>
+              <button id="cwc-wifi-tab" aria-controls="cwc-wifi-panel">Wi-Fi</button>
+            </div>
+            <div id="lc-fill-panel">
+              <h3 data-i>Coolant filling</h3>
+              <p class="muted" data-i>After refilling, run the cycle to push air out of the loop: the pump is pulsed 8 times (about 70 seconds), then your settings are restored.</p>
+              <div class="row between"><div class="bar" style="flex:1;margin:0"><div class="track"><div class="fill" id="lc-prime-bar" style="width:0"></div></div></div>
+                <button class="btn" id="lc-prime" data-i>Start</button></div>
+            </div>
+            <div class="hidden" id="cwc-ir-panel"></div>
+            <div class="hidden" id="cwc-wifi-panel"></div>
           </div>
           <div class="card">
             <h3 data-i>Options</h3>

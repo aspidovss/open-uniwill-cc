@@ -571,3 +571,6 @@ dialog.cwc-login { margin: auto; width: min(440px, 92vw); color: var(--fg); back
 .cwc-login input[type=text], .cwc-login input[type=password] { width: 100%; padding: 10px; background: var(--bg1); color: var(--fg); border: 1px solid var(--line); border-radius: 8px; }
 .cwc-login input::placeholder { color: var(--muted); opacity: 1; }
 .cwc-login .row { justify-content: flex-end; }
+
+#cwc-service-tabs { margin-bottom: 14px; }
+#cwc-service-tabs button.on { color: var(--fg); }
