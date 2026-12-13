@@ -356,7 +356,7 @@ function renderMonLc() {
   }
   if (L.cwc) {
     box.append(h("b", {}, L.name),
-      monitorBar("pump", t("Pump"), t(L.cwc.pump ? "On" : "Off"), L.cwc.pump ? 100 : 0),
+      cwcPumpBar(L.cwc),
       monitorBar("radiator", t("Cooler fan"), `PWM ${L.fan}%`, L.fan));
     return;
   }
@@ -1651,12 +1651,20 @@ function cwcReveal(input, show, hide) {
 function connectCooler(d) {
   const connect = (access_key, remember_key) => lcPost("connect", { address: d.address, access_key, remember_key }, t("Connected to {0}", d.name));
   if (d.model !== "CWC1.0") return connect();
-  const key = h("input", { type: "password", autocomplete: "off", minlength: 16, maxlength: 16, placeholder: "Access key" });
+  return act(async () => {
+    const result = await api("lc/connect", { address: d.address, try_saved: true });
+    if (result.needs_key) promptCoolerKey(d, connect);
+    else toast(t("Connected to {0}", d.name));
+  });
+}
+
+function promptCoolerKey(d, connect) {
+  const key = h("input", { type: "password", autocomplete: "off", required: true, minlength: 16, maxlength: 16, placeholder: "Access key" });
   const remember = h("input", { type: "checkbox", checked: true });
   const dialog = h("dialog", { class: "card cwc-login" }, h("h3", {}, d.name + " · " + d.address),
-    h("p", {}, cwcText("Enter your 16-character BLE key or USB Access key. Leave blank to use the saved key.",
-      "Введите BLE-ключ или Access key из USB-монитора (16 символов). Для сохранённого ключа оставьте поле пустым.",
-      "输入 16 位 BLE 密钥或 USB 串口显示的 Access key，留空使用已保存的密钥。")),
+    h("p", {}, cwcText("Enter your 16-character BLE key or USB Access key.",
+      "Введите BLE-ключ или Access key из USB-монитора (16 символов).",
+      "输入 16 位 BLE 密钥或 USB 串口显示的 Access key。")),
     h("form", { method: "dialog", onsubmit: () => connect(key.value, remember.checked) }, key,
       cwcReveal(key, cwcText("Show key", "Показать ключ", "显示密钥"), cwcText("Hide key", "Скрыть ключ", "隐藏密钥")),
       h("label", { class: "chk" }, remember, cwcText("Remember key", "Запомнить ключ", "记住密钥")),
@@ -1666,6 +1674,37 @@ function connectCooler(d) {
   dialog.onclose = () => dialog.remove();
   document.body.append(dialog);
   dialog.showModal();
+}
+
+function cwcPumpBar(state) {
+  const drive = state.pumpDrive;
+  const on = t(state.pump ? "On" : "Off");
+  if (drive?.mode !== "mosfet") return monitorBar("pump", t("Pump"), on, state.pump ? 100 : 0);
+  const pwm = drive.ready ? drive.applied + "%" : "—";
+  return monitorBar("pump", t("Pump") + " · MOSFET PWM", on + " · " + pwm, drive.ready ? drive.applied : 0);
+}
+
+function cwcPumpDetails(panel, state) {
+  const drive = state.pumpDrive;
+  if (!(state.capabilities & 64)) return;
+  const row = h("div", { class: "row wrap" });
+  if (!drive) {
+    row.append(cwcText("Pump mode unknown", "Режим помпы неизвестен", "水泵模式未知"));
+  } else if (drive.mode === "relay") {
+    row.append(h("b", {}, cwcText("Relay", "Реле", "继电器")));
+  } else {
+    panel.append(cwcPumpBar(state));
+    row.append(h("span", { class: "muted" },
+      cwcText("Target", "Уставка", "目标") + " " + drive.target + "% · " +
+      cwcText("Range", "Диапазон", "范围") + " " + drive.minimum + "–" + drive.maximum + "%"));
+    if (!drive.ready) row.append(h("span", { class: "warn-text" },
+      cwcText("PWM output unavailable", "Выход ШИМ недоступен", "PWM 输出不可用")));
+  }
+  if (state.ip && [1, 2].includes(state.ipSource)) {
+    row.append(h("a", { class: "btn ghost sm", href: "http://" + state.ip + "/", target: "_blank", rel: "noopener noreferrer" },
+      cwcText("Pump settings on ESP32", "Настройки помпы на ESP32", "ESP32 水泵设置")));
+  }
+  panel.append(row);
 }
 
 function cwcSummary(state) {
@@ -1825,7 +1864,7 @@ function renderFilling(L) {
   const pr = L.priming;
   $("#lc-prime-bar").style.width = pr != null ? `${Math.round(pr / 8 * 100)}%` : "0";
   $("#lc-prime").textContent = pr != null ? t("Stop ({0}/8)", pr) : t("Start");
-  $("#lc-prime").disabled = !L.connected;
+  $("#lc-prime").disabled = !L.connected || (pr == null && L.cwc?.pumpDrive?.mode === "mosfet" && !L.cwc.pumpDrive.ready);
   $("#cwc-panel").inert = !!L.cwc && pr != null;
 }
 
@@ -1851,7 +1890,9 @@ function renderCwc(L) {
       onclick: () => lcPost("config", { mode: mode.id }) }, h("h4", {}, t(mode.name)), h("p", {}, desc)));
   }
   panel.append(h("h3", {}, t("Cooling mode")), modes);
-  panel.append(toggle(cwcSummary(state), state.pump, e => send("pump", e.target.checked)));
+  const unavailable = state.pumpDrive?.mode === "mosfet" && !state.pumpDrive.ready;
+  panel.append(toggle(cwcSummary(state), state.pump, e => send("pump", e.target.checked), unavailable && !state.pump));
+  cwcPumpDetails(panel, state);
   for (const [name, title] of [["radiator", t("Cooler fan")], ["case", cwcText("Enclosure fan", "Обдув корпуса", "机箱风扇")]]) {
     const f = state[name];
     const value = Math.max(0, Math.round(100 * (f.target - f.minimum) / (100 - f.minimum)));

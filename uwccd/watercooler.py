@@ -1282,6 +1282,8 @@ class LiquidCooler:
             if self._prime_task and not self._prime_task.done():
                 return
             if self.cwc:
+                if not self.cwc.pump_available:
+                    raise ValueError("CWC pump PWM unavailable")
                 self.priming = 0
                 self.error = None
                 self._prime_task = asyncio.create_task(self._prime_cwc(self.cwc))

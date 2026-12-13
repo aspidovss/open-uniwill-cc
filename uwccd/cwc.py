@@ -1,5 +1,6 @@
 """CWC1.0 ESP32 Nordic UART session. All changes run on the cooler event loop."""
 import asyncio
+import hashlib
 import hmac
 import os
 import subprocess
@@ -11,28 +12,59 @@ except ImportError:
     CredentialError = OSError
 
 
+def _windows_key(target, value):
+    """Use service-account DPAPI when the Windows vault cannot persist a key."""
+    import win32cred
+    from . import store
+
+    entropy = target.encode("ascii")
+    path = store.path("cwc-" + hashlib.sha256(entropy).hexdigest() + ".dpapi")
+    if value == "":
+        try:
+            os.remove(path)
+        except FileNotFoundError:
+            pass
+        try:
+            win32cred.CredDelete(target, 1)
+        except CredentialError as exc:
+            if exc.winerror != 1168:
+                raise
+        return True
+    if value is None:
+        if os.path.isfile(path):
+            import win32crypt
+            blob = bytes.fromhex(store.load_json(path, ""))
+            return win32crypt.CryptUnprotectData(blob, entropy, None, None, 1)[1].decode("ascii")
+        blob = win32cred.CredRead(target, 1)["CredentialBlob"]
+        return blob.decode("utf-16-le") if isinstance(blob, bytes) else blob
+
+    try:
+        win32cred.CredWrite(dict(Type=1, TargetName=target, UserName="CWC",
+                                 CredentialBlob=value, Persist=2), 0)
+        if os.path.isfile(path):
+            os.remove(path)
+        if _windows_key(target, None) == value:
+            return True
+    except (CredentialError, OSError):
+        pass
+    import win32crypt
+    blob = win32crypt.CryptProtectData(value.encode("ascii"), "CWC", entropy, None, None, 1)
+    store.save_json(path, blob.hex())
+    return _windows_key(target, None) == value
+
+
 def credential(address, value=None):
     """None reads, empty string forgets. Never pass a secret on the command line."""
     target = "uwccd/CWC/" + address.upper()
     try:
         if sys.platform == "win32":
-            import win32cred
-            if value is None:
-                blob = win32cred.CredRead(target, 1)["CredentialBlob"]
-                return blob.decode("utf-16-le") if isinstance(blob, bytes) else blob
-            if value:
-                win32cred.CredWrite(dict(Type=1, TargetName=target, UserName="CWC",
-                                         CredentialBlob=value, Persist=2), 0)
-            else:
-                win32cred.CredDelete(target, 1)
-        else:
-            action = ["lookup"] if value is None else ["store", "--label=CWC"] if value else ["clear"]
-            result = subprocess.run(["secret-tool", *action, "service", target], input=value or "",
-                                    capture_output=True, text=True, timeout=4, check=True)
-            return result.stdout.rstrip("\n")
-    except (CredentialError, OSError, subprocess.SubprocessError, ImportError, UnicodeError):
+            return _windows_key(target, value)
+        action = ["lookup"] if value is None else ["store", "--label=CWC"] if value else ["clear"]
+        result = subprocess.run(["secret-tool", *action, "service", target], input=value or "",
+                                capture_output=True, text=True, timeout=4, check=True)
+        return result.stdout.rstrip("\n") if value is None else True
+    except (CredentialError, OSError, subprocess.SubprocessError, ImportError, ValueError, TypeError):
         return None
-    return True
 
 
 def packet(cmd, enabled=0, a=0, b=0):
@@ -70,7 +102,7 @@ class Session:
         self.flow_due = False
         self.fill_stop = None
         self.expected_pump = None
-        self.state = dict(pumpAuto=False, pump=None, mask=0, busy=False, flow=None)
+        self.state = dict(pumpAuto=False, pump=None, pumpDrive=None, mask=0, busy=False, flow=None)
         self.state.update(firmware=None, capabilities=None, wifiMode=None, stationConnected=None,
                           apEnabled=None, hasProfile=None, testing=None, ssid=None, ipSource=None, ip=None)
         self.ssid_parts = {}
@@ -85,6 +117,21 @@ class Session:
         self.ready = False
         if self.pending and not self.pending[2].done():
             self.pending[2].set_exception(ConnectionError("CWC offline"))
+
+    @property
+    def pump_available(self):
+        drive = self.state["pumpDrive"]
+        return not drive or drive["mode"] == "relay" or drive["ready"]
+
+    def _pump_state(self, on):
+        if on == self.state["pump"]:
+            return
+        if on != self.expected_pump:
+            self.state["pumpAuto"] = False
+            if self.fill_stop:
+                self.fill_stop.set()
+        self.flow_due = True
+        self.state["pump"] = on
 
     def notify(self, data):
         if data and data[0] in (0xB0, 0xB3):
@@ -119,15 +166,20 @@ class Session:
         elif cmd == 0x47 and data[2] <= 2:
             self.state.update(ipSource=data[2], ip=".".join(map(str, data[3:7])) if data[2] else None)
             self.ip_event.set()
+        elif cmd == 0x4B:
+            if not (self.state["capabilities"] or 0) & 0x40:
+                return
+            flags, minimum, maximum, target, applied = data[2:7]
+            if not 1 <= minimum <= maximum <= 100 or target > 100 or applied > 100:
+                return
+            self._pump_state(bool(flags & 2))
+            self.state["pumpDrive"] = dict(mode="mosfet" if flags & 1 else "relay",
+                                           ready=bool(flags & 4), minimum=minimum, maximum=maximum,
+                                           target=target, applied=applied)
         elif cmd == 0x43:
             flags = data[2]
-            pump = bool(flags & 2)
-            if pump != self.state["pump"] and pump != self.expected_pump:
-                self.state["pumpAuto"] = False
-                if self.fill_stop:
-                    self.fill_stop.set()
-            self.flow_due |= pump != self.state["pump"]
-            self.state.update(pump=pump, connected=bool(flags & 1), busy=bool(flags & 48))
+            self._pump_state(bool(flags & 2))
+            self.state.update(connected=bool(flags & 1), busy=bool(flags & 48))
             for name, bit, index in (("radiator", 4, 3), ("case", 8, 5)):
                 channel = self.state.get(name)
                 if channel is None:
@@ -189,6 +241,11 @@ class Session:
             return
         if info[2] == 1:
             self.state.update(firmware=".".join(map(str, info[3:6])), capabilities=info[6])
+            if info[6] & 0x40:
+                try:
+                    await self.request(packet(0x4B))
+                except asyncio.TimeoutError:
+                    pass  # The next unsolicited pump notification can supply the values.
             if info[6] & 1:
                 await self.network()
 
@@ -354,6 +411,10 @@ class Session:
             elif name == "pump" and type(value) is bool:
                 if automatic and (not self.state["pumpAuto"] or self.state["pump"] == value):
                     return
+                if value and not self.pump_available:
+                    if automatic:
+                        return
+                    raise ValueError("CWC pump PWM unavailable")
                 if not filling:
                     self.state["pumpAuto"] = automatic
                 if filling and self.state["pump"] == value:

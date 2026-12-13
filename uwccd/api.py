@@ -774,6 +774,16 @@ class Handler(BaseHTTPRequestHandler):
         if op == "scan":
             return {"devices": lc.scan()}
         if op == "connect":
+            if b.get("try_saved") is True and self.ext_role == "internal":
+                from . import cwc
+                address = str(b["address"]).upper()
+                if not cwc.credential(address):
+                    return {"needs_key": True}
+                try:
+                    lc.connect(address)
+                except cwc.LoginError:
+                    return {"needs_key": True}
+                return {"needs_key": False}
             lc.connect(b["address"], b.get("access_key"), b.get("remember_key", True) is True)
         elif op == "cwc":
             lc.cwc_control(b)

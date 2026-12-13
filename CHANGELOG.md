@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.9.4.5
+
+- **CWC1.0 Standard 1.4.0:** Detect relay and MOSFET pump modes. Show applied PWM, target, limits and output readiness. Open the ESP32 dashboard to change the pump mode or PWM settings.
+- **CWC pairing:** Reuse the saved BLE key on reconnect and support protected Windows service storage when Credential Manager is unavailable.
+
 ## 1.9.4.4
 
 - **CWC1.0 Standard 1.2.0:** Set up 2.4 GHz Wi-Fi over BLE with encrypted credentials and choose whether to keep the access point. Use the custom BLE key or the original Access key.
