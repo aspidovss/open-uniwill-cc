@@ -1895,15 +1895,28 @@ function renderCwc(L) {
   cwcPumpDetails(panel, state);
   for (const [name, title] of [["radiator", t("Cooler fan")], ["case", cwcText("Enclosure fan", "Обдув корпуса", "机箱风扇")]]) {
     const f = state[name];
-    const value = Math.max(0, Math.round(100 * (f.target - f.minimum) / (100 - f.minimum)));
-    const output = h("output", {}, f.target + "%");
-    const slider = h("input", { type: "range", min: 0, max: 100, value, disabled: !f.available || !f.on,
-      oninput: e => { output.textContent = Math.round(f.minimum + (100-f.minimum)*e.target.value/100) + "%"; },
-      onchange: e => { send(name, +e.target.value, { on: true }); e.target.blur(); } });
+    const maximum = f.maximum ?? 100;
+    const span = maximum - f.minimum;
+    const range = state.rangesPending ? cwcText("Reading PWM limits…", "Чтение пределов ШИМ…", "正在读取 PWM 范围…")
+      : span === 0 ? cwcText("Fixed PWM", "Фиксированный ШИМ", "固定 PWM") + " " + maximum + "%"
+      : cwcText("Range", "Диапазон", "范围") + " " + f.minimum + "–" + maximum + "%";
+    const duty = Math.min(maximum, Math.max(f.minimum, f.target ?? f.minimum));
+    const relative = pwm => span ? Math.round((pwm - f.minimum) * 100 / span) : 0;
+    const output = h("output", {}, duty + "%");
+    const slider = h("input", { type: "range", min: f.minimum, max: maximum, value: duty, disabled: !f.available || !f.on || span === 0 || state.rangesPending,
+      oninput: e => { output.textContent = e.target.value + "%"; },
+      onchange: e => { send(name, relative(+e.target.value), { on: true }); e.target.blur(); } });
     panel.append(h("div", { class: "row wrap" },
-      toggle(title, f.on, e => send(name, value, { on: e.target.checked }), !f.available && !f.on),
-      toggle(t("Automatic"), f.auto, e => send(name, value, { on: f.on, auto: e.target.checked }), !f.available)),
+      toggle(title, f.on, e => send(name, relative(duty), { on: e.target.checked }), (!f.available || state.rangesPending) && !f.on),
+      toggle(t("Automatic"), f.auto, e => send(name, relative(duty), { on: f.on, auto: e.target.checked }), !f.available || state.rangesPending),
+      h("span", { class: "muted tiny" }, range)),
       h("label", { class: "slider" }, h("span", {}, "PWM " + f.applied + "%"), slider, output));
+  }
+  if (state.radiator.minimum === 0 || state.case.minimum === 0) {
+    panel.append(h("p", { class: "muted tiny" }, cwcText(
+      "At 0% PWM the fan channel stays enabled. Use its switch to turn it off.",
+      "При ШИМ 0% канал остаётся включённым. Для отключения используйте переключатель вентилятора.",
+      "PWM 为 0% 时通道仍启用。使用风扇开关关闭通道。")));
   }
   const manual = selected === "manual";
   $("#lc-curves-card").classList.toggle("hidden", manual);
@@ -2337,9 +2350,9 @@ function drawCurves(L) {
   $("#lc-curves-hint").textContent = laptop ? t("The cooler uses the curve of the laptop's current mode (●) if it has its own (✎), otherwise the common curve. The common curve is also the curve of the Automatic mode.")
     : t("The fan follows the curve between its points. Pump: one point per allowed voltage — drag it to the temperature it starts at (a step down waits until 3 °C below it); drag Off to the right to stop the pump below that temperature (Stop the pump when it is cool).");
   if (L.cwc) $("#lc-curves-hint").textContent = cwcText(
-    "The fan curve sets the slider position. The pump switches on for any nonzero profile voltage. Drag Off to set the idle threshold.",
-    "Кривая вентилятора задаёт положение ползунка. Любое ненулевое напряжение профиля включает помпу. Перетащите точку «Выкл» для настройки порога остановки.",
-    "风扇曲线控制滑块位置。配置中任何非零电压均会开启水泵。拖动关闭点设置停泵阈值。");
+    "Manual sliders show PWM directly. The curve maps 0–100% to each fan’s minimum and maximum. The pump switches on for any nonzero profile voltage. Drag Off to set the idle threshold.",
+    "Ползунки показывают ШИМ напрямую. На кривой 0% соответствует минимуму каждого вентилятора, 100% — максимуму. Любое ненулевое напряжение профиля включает помпу. Перетащите точку «Выкл» для настройки порога остановки.",
+    "手动滑块直接显示 PWM。曲线的 0–100% 对应各风扇的最小值和最大值。配置中任何非零电压均会开启水泵。拖动关闭点设置停泵阈值。");
   const src = pick ? pick.curves : L.curves;
   const key = own && src[lcTab] ? lcTab : "common";
   const set = JSON.parse(JSON.stringify(src[key] || src.common));
@@ -2465,7 +2478,7 @@ function lcFanEditor(set, key, readonly, L) {
     pts.splice(ins, 0, [tc, duty]); lcPostCurve(key, set);
   });
   if (L && L.fan != null) lcSensorDots(L).forEach((d, k) => {
-    const v = d.main ? L.fan : lcFanAt(set, d.temp);
+    const v = d.main && !L.cwc ? L.fan : lcFanAt(set, d.temp);
     lcCross(svg, P, d.temp, v, `${d.who ? d.who + " " : ""}${d.temp} °C · ${v} %`, k > 0);
   });
   return h("div", { class: "lc-ed" }, h("h4", {}, t("Cooler fan")), svg);

@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.9.4.6
+
+- **CWC1.0 Standard 1.5.1:** Manual sliders show actual PWM limits. A fan with a zero minimum can reach 0% PWM while its channel stays enabled. Curve values remain relative to each fan's range.
+- **CWC1.0 Standard 1.5.0:** Manual controls and automatic curves use separate radiator and enclosure PWM ranges. Control Center displays live limits and supports fixed PWM when the limits match.
+- **Cooling mode:** Restore Automatic, Follow the laptop or Manual after reconnecting to a known ESP32 controller.
+
 ## 1.9.4.5
 
 - **CWC1.0 Standard 1.4.0:** Detect relay and MOSFET pump modes. Show applied PWM, target, limits and output readiness. Open the ESP32 dashboard to change the pump mode or PWM settings.

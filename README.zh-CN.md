@@ -32,7 +32,7 @@
 **Uniwill「Control Center」**（5.52.x）的开源替代品，适用于基于 Uniwill 平台的游戏笔记本，支持 **Linux** 和
 **Windows**：性能模式、风扇曲线、CPU/GPU 功耗限制、RGB 键盘与灯条、电池保护、硬件开关，此外还有：
 
-- 实验性支持通过基于 ESP32 的 [**CWC1.0**](https://github.com/aspidovss/esp32-custom-water-cooling) 控制器管理自制水冷系统。通过 BLE 连接，在水冷页面输入 16 位 BLE 密钥或 USB 串口显示的原始 Access key。Standard 1.2.0 固件支持通过蓝牙加密配置 2.4 GHz Wi-Fi，并可保持热点开启。流量由水泵继电器状态模拟，无法检测堵塞。 固件 1.1.0 支持 Wi-Fi、热点和网页更新。打开设置将暂停两条风扇曲线，重启板卡会关闭水泵和风扇。 Standard 1.4.0 支持显示继电器或 MOSFET 水泵模式及实时 PWM。模式、下限和目标值可在 ESP32 主页设置。
+- 实验性支持通过基于 ESP32 的 [**CWC1.0**](https://github.com/aspidovss/esp32-custom-water-cooling) 控制器管理自制水冷系统。通过 BLE 连接，在水冷页面输入 16 位 BLE 密钥或 USB 串口显示的原始 Access key。Standard 1.2.0 固件支持通过蓝牙加密配置 2.4 GHz Wi-Fi，并可保持热点开启。流量由水泵继电器状态模拟，无法检测堵塞。 固件 1.1.0 支持 Wi-Fi、热点和网页更新。打开设置将暂停两条风扇曲线，重启板卡会关闭水泵和风扇。 Standard 1.4.0 支持显示继电器或 MOSFET 水泵模式及实时 PWM。模式、下限和目标值可在 ESP32 主页设置。 Standard 1.5.0 的滑块和曲线分别使用散热器与机箱风扇的 PWM 范围。在 ESP32 网页设置中将上下限设为相同值即可固定 PWM。 Standard 1.5.1 支持将最低 PWM 设为 0%，通道仍保持启用。
 - 通过蓝牙控制 **XMG Oasis** 水冷散热器及其同款（LCT21001 / LCT22002）：曲线、水泵电压限制、灯光；
 - 通过蓝牙 LE 或 USB 控制 **Flydigi（飞智）BS1 / BS2 / BS2 Pro / BS3 / BS3 Pro** 笔记本散热器：五条自定义温度曲线、
   固定转速、档位、灯光（移植自 Tianli 的 [THRM](https://github.com/TIANLI0/THRM)）；

@@ -478,21 +478,17 @@ class LiquidCooler:
                     await session.control(dict(channel="pump", value=old["pump"]))
                 previous = old["radiator"]
                 if state["radiator"]["auto"] and not previous["auto"]:
-                    low = previous["minimum"]
-                    position = round(100 * (previous["target"] - low) / max(1, 100 - low))
-                    await session.control(dict(channel="radiator", on=previous["on"], value=max(0, position)))
+                    fan = state["radiator"]
+                    span = fan["maximum"] - fan["minimum"]
+                    position = round(100 * (previous["target"] - fan["minimum"]) / span) if span else 0
+                    await session.control(dict(channel="radiator", on=previous["on"], value=max(0, min(100, position))))
                 if state.get("controlMode") == "manual":
                     state["pumpAuto"] = old["pumpAuto"]
                     for name in session.channels:
                         state[name]["auto"] = old[name]["auto"]
                 state["controlMode"] = old.get("controlMode", "auto")
             else:
-                state["controlMode"] = mode
-                if mode == "manual":
-                    session.pause()
-                    return
-                state["radiator"]["auto"] = state["radiator"]["available"]
-                state["pumpAuto"] = True
+                session.select_mode(mode)
             self._idle, self._idle_mark = False, None
             self._settled = self._pending = self.curve_key = None
             self._temps.clear()
@@ -568,6 +564,10 @@ class LiquidCooler:
             if self.cwc:
                 secret = key or await asyncio.to_thread(cwc.credential, address)
                 await self.cwc.login(secret)
+                # Resume only the known board after its initial state has been read.
+                if (model_of(self.cfg.get("name")) == "CWC1.0"
+                        and (self.cfg.get("address") or "").upper() == address.upper()):
+                    self.cwc.select_mode(self.cfg["mode"])
                 if not remember:
                     self.cwc.state["saved"] = False
                 elif key:

@@ -166,6 +166,25 @@ class Session:
         elif cmd == 0x47 and data[2] <= 2:
             self.state.update(ipSource=data[2], ip=".".join(map(str, data[3:7])) if data[2] else None)
             self.ip_event.set()
+        elif cmd == 0x4C:
+            if not (self.state["capabilities"] or 0) & 0x80 or data[2] != 1:
+                return
+            ranges = (data[3:5], data[5:7])
+            if any(not (0 <= low <= high <= 100 and high > 0) for low, high in ranges):
+                return
+            for name, (low, high) in zip(self.channels, ranges):
+                channel = self.state.get(name)
+                if channel is None:
+                    continue
+                # Firmware clamps the target before publishing 0x43. This is
+                # a range change, not a manual override of automatic control.
+                if "target" in channel:
+                    channel["target"] = min(high, max(low, channel["target"]))
+                if "expected" in channel:
+                    on, target = channel["expected"]
+                    channel["expected"] = (on, min(high, max(low, target)))
+                channel.update(minimum=low, maximum=high)
+            self.state["rangesPending"] = False
         elif cmd == 0x4B:
             if not (self.state["capabilities"] or 0) & 0x40:
                 return
@@ -227,7 +246,7 @@ class Session:
             raise ValueError("Unsupported CWC protocol")
         self.state["emulation"] = bool(caps[4])
         for i, name in enumerate(self.channels):
-            self.state[name] = dict(minimum=params[3+i], available=bool(caps[5+i]), auto=False)
+            self.state[name] = dict(minimum=params[3+i], maximum=100, available=bool(caps[5+i]), auto=False)
         await self.sync()
         if not self.state["connected"]:
             raise ConnectionError("CWC offline")
@@ -246,6 +265,12 @@ class Session:
                     await self.request(packet(0x4B))
                 except asyncio.TimeoutError:
                     pass  # The next unsolicited pump notification can supply the values.
+            if info[6] & 0x80:
+                try:
+                    await self.request(packet(0x4C))
+                except asyncio.TimeoutError:
+                    # Keep pump control available and retry at the next sync.
+                    self.state["rangesPending"] = True
             if info[6] & 1:
                 await self.network()
 
@@ -319,12 +344,26 @@ class Session:
                 except asyncio.TimeoutError:
                     self.state["ssid"] = None
 
+    def select_mode(self, mode):
+        if mode not in ("auto", "laptop"):
+            self.state["controlMode"] = "manual"
+            self.pause()
+            return
+        self.state["controlMode"] = mode
+        self.state["radiator"]["auto"] = self.state["radiator"]["available"]
+        self.state["pumpAuto"] = True
+
     def pause(self):
         self.state["pumpAuto"] = False
         for name in self.channels:
             self.state[name]["auto"] = False
 
     async def sync(self):
+        if self.state.get("rangesPending"):
+            try:
+                await self.request(packet(0x4C))
+            except asyncio.TimeoutError:
+                pass
         await self.request(packet(0x43))
         if "learning" not in self.state:
             await self.request(packet(0x45))
@@ -394,6 +433,10 @@ class Session:
                 channel = self.state[name]
                 if automatic and not channel["auto"]:
                     return
+                if self.state.get("rangesPending") and body.get("on"):
+                    if automatic:
+                        return
+                    raise ValueError("Waiting for CWC PWM ranges")
                 if body.get("auto") is True:
                     if self.state.get("controlMode") in ("off", "manual", "high", "medium", "low"):
                         self.state["controlMode"] = "auto"
@@ -402,7 +445,8 @@ class Session:
                 if type(value) is not int or not 0 <= value <= 100 or type(body.get("on")) is not bool:
                     raise ValueError("CWC fan range")
                 low = channel["minimum"]
-                target = low + ((100-low)*value + 50)//100
+                high = channel["maximum"]
+                target = low + ((high - low) * value + 50) // 100
                 if automatic and channel["on"] == body["on"] and (not body["on"] or target == channel["target"]):
                     return
                 channel["auto"] = automatic
