@@ -770,7 +770,9 @@ class Handler(BaseHTTPRequestHandler):
         if op == "scan":
             return {"devices": lc.scan()}
         if op == "connect":
-            lc.connect(b["address"])
+            lc.connect(b["address"], b.get("access_key"))
+        elif op == "cwc":
+            lc.cwc_control(b)
         elif op == "disconnect":
             lc.disconnect(forget=bool(b.get("forget")))
         elif op == "config":

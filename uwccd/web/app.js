@@ -348,6 +348,11 @@ function renderMonLc() {
       h("p", { class: "muted tiny" }, c.address ? t("Last cooler: {0}", c.name || c.address) : t("Turn the cooler on and connect it on the Liquid cooling page.")));
     return;
   }
+  if (L.cwc) {
+    box.append(h("b", {}, L.name), h("p", {}, cwcSummary(L.cwc)),
+      h("p", {}, t("Cooler fan") + " · " + L.fan + "% PWM"));
+    return;
+  }
   const mode = LC_MODES.find(x => x.id === c.mode);
   box.append(h("div", { class: "lc-mini-state" }, h("span", { class: "dot " + (L.flow === "fault" ? "bad" : "on") }), h("b", {}, L.name || t("Liquid cooling")),
     h("span", { class: "muted tiny" }, mode ? t(mode.name) : "")));
@@ -1619,12 +1624,141 @@ let lcScanning = false, lcTab = "common", lcDrag = null;
 function rgbHex(c) { return "#" + c.map(x => x.toString(16).padStart(2, "0")).join(""); }
 function lcPost(op, body, ok) { return act(() => api("lc/" + op, body || {}), ok); }
 
+
+function cwcText(en, ru, zh) {
+  return LANG === "ru" ? ru : LANG.startsWith("zh") ? zh : en;
+}
+
+function connectCooler(d) {
+  const connect = access_key => lcPost("connect", { address: d.address, access_key }, t("Connected to {0}", d.name));
+  if (d.model !== "CWC1.0") return connect();
+  const key = h("input", { type: "password", autocomplete: "off", minlength: 16, maxlength: 16, placeholder: "Access key" });
+  const dialog = h("dialog", { class: "card" }, h("h3", {}, d.name + " · " + d.address),
+    h("p", {}, cwcText("Enter the 16-character USB Access key or leave blank to use the saved key.",
+      "Введите 16 символов Access key из USB-монитора или оставьте поле пустым для сохранённого ключа.",
+      "输入 USB 串口显示的 16 位 Access key，留空使用已保存的密钥。")),
+    h("form", { class: "row", method: "dialog", onsubmit: () => connect(key.value) }, key,
+      h("button", { class: "btn" }, t("Connect")),
+      h("button", { type: "button", class: "btn ghost", onclick: () => dialog.close() }, t("Cancel"))));
+  dialog.onclose = () => dialog.remove();
+  document.body.append(dialog);
+  dialog.showModal();
+}
+
+function cwcSummary(state) {
+  return t("Pump") + " " + t(state.pump ? "on" : "off") + " · " +
+    cwcText("Flow (simulated)", "Поток (эмуляция)", "流量（模拟）") + " " +
+    (state.flow === 2 ? t("Normal") : t("off"));
+}
+
+let cwcPolling = false;
+setInterval(async () => {
+  const state = S?.liquid?.cwc;
+  if (!state || cwcPolling || document.hidden || !$("#page-liquid").classList.contains("active")) return;
+  if (state.capabilities != null && !(state.capabilities & 1)) return;
+  cwcPolling = true;
+  try {
+    await api("lc/cwc", { channel: "network", value: null });
+    await refresh();
+  } catch (e) {
+    if (S?.liquid?.connected) toast(errText(e.message), true);
+  } finally {
+    cwcPolling = false;
+  }
+}, 4000);
+
+function cwcNetwork(panel, state, toggle, send) {
+  const caps = state.capabilities;
+  const unknown = cwcText("Unknown", "Неизвестно", "未知");
+  if (caps == null || ((caps & 1) && state.wifiMode == null)) {
+    panel.append(h("p", { class: "muted" }, "Wi-Fi · " + unknown));
+    return;
+  }
+  if (caps & 1) {
+    const wifi = state.wifiMode !== 0;
+    const setMode = (input, mode) => {
+      input.checked = !input.checked;
+      input.disabled = true;
+      send("wifi", mode);
+    };
+    panel.append(h("div", { class: "row wrap" },
+      toggle("Wi-Fi", wifi, e => setMode(e.target, wifi ? 0 : state.hasProfile ? 1 : 2)),
+      toggle(cwcText("Access point", "Точка доступа", "热点"), state.apEnabled,
+        e => setMode(e.target, e.target.checked ? 2 : 1), !wifi || !state.hasProfile)));
+    const status = state.testing ? cwcText("Testing", "Проверка сети", "测试中") :
+      state.stationConnected ? t("Connected") : t("Not connected");
+    panel.append(h("p", { class: "muted" }, "SSID · " + ((state.ssid ?? unknown) || "—") + " · " + status,
+      " · IP · " + (state.ip || "—")));
+    if (state.ipSource === 2) panel.append(h("p", {}, cwcText("Connect this PC to the board’s access point.",
+      "Подключите компьютер к точке доступа платы.", "请将电脑连接到开发板热点。")));
+  }
+  const actions = h("div", { class: "row wrap" });
+  if (caps & 4) actions.append(h("button", { class: "btn ghost", disabled: !state.ip || ![1, 2].includes(state.ipSource),
+    onclick: () => act(async () => {
+      const tab = window.open("about:blank", "_blank");
+      if (!tab) throw new Error(cwcText("Allow pop-ups", "Разрешите всплывающие окна", "请允许弹窗"));
+      tab.opener = null;
+      try {
+        await api("lc/cwc", { channel: "settings", value: state.ip });
+        tab.location.replace("http://" + state.ip + "/settings");
+      } catch (err) {
+        tab.close();
+        throw err;
+      }
+    }) }, cwcText("Open settings and update", "Открыть настройки и обновление", "打开设置和更新")));
+  if (caps & 16) actions.append(h("button", { class: "btn ghost", onclick: () => {
+    if (confirm(cwcText("Restart ESP32? The pump and fans will turn off.",
+      "Перезапустить ESP32? Помпа и вентиляторы выключатся.", "重启 ESP32？水泵和风扇将关闭。")))
+      send("restart", true, { confirm: true });
+  } }, cwcText("Restart ESP32", "Перезапустить ESP32", "重启 ESP32")));
+  panel.append(actions);
+  if (caps & 4) panel.append(h("p", { class: "muted tiny" }, cwcText(
+    "Opening settings pauses both fan curves. Resume them manually after updating.",
+    "При открытии настроек обе кривые приостановятся. После обновления включите автоматику вручную.",
+    "打开设置将暂停两条风扇曲线。更新后请手动恢复。")));
+}
+
+function renderCwc(L) {
+  const state = L.cwc, panel = $("#cwc-panel");
+  if (lcDrag || (panel.contains(document.activeElement) && document.activeElement.type === "range")) return;
+  const send = (channel, value, extra = {}) => lcPost("cwc", { channel, value, ...extra });
+  panel.replaceChildren(h("h3", {}, "ESP32" + (state.emulation ? " · " + cwcText("Simulation", "Эмуляция", "模拟") : "")));
+  if (!state.saved) panel.append(h("p", { class: "warn-text" }, cwcText("Key storage unavailable. Enter the key again after disconnect.",
+    "Хранилище ключей недоступно. После отключения потребуется повторный ввод.", "无法保存密钥，断开后请重新输入。")));
+  const toggle = (label, checked, onchange, disabled = false) => h("label", { class: "chk" },
+    h("input", { type: "checkbox", checked, disabled, onchange }), label);
+  cwcNetwork(panel, state, toggle, send);
+  panel.append(toggle(cwcSummary(state), state.pump, e => send("pump", e.target.checked)));
+  for (const [name, title] of [["radiator", t("Cooler fan")], ["case", cwcText("Enclosure fan", "Обдув корпуса", "机箱风扇")]]) {
+    const f = state[name];
+    const value = Math.max(0, Math.round(100 * (f.target - f.minimum) / (100 - f.minimum)));
+    const output = h("output", {}, f.target + "%");
+    const slider = h("input", { type: "range", min: 0, max: 100, value, disabled: !f.available || !f.on,
+      oninput: e => { output.textContent = Math.round(f.minimum + (100-f.minimum)*e.target.value/100) + "%"; },
+      onchange: e => { send(name, +e.target.value, { on: true }); e.target.blur(); } });
+    panel.append(h("div", { class: "row wrap" },
+      toggle(title, f.on, e => send(name, value, { on: e.target.checked }), !f.available && !f.on),
+      toggle(t("Automatic"), f.auto, e => send(name, value, { on: f.on, auto: e.target.checked }), !f.available)),
+      h("label", { class: "slider" }, h("span", {}, "PWM " + f.applied + "%"), slider, output));
+  }
+  panel.append(h("h3", {}, t("Automatic")), lcFanEditor(structuredClone(L.curves.common), "common", false, L));
+  const grid = h("div", { style: "display:grid;grid-template-columns:repeat(3,1fr);gap:6px;max-width:360px" });
+  const labels = ["On","AUTO","Off","S+","M+","☀ +","S−","M−","☀ −"];
+  const colors = ["#ef4444","#22c55e","#a855f7","#eab308","#f97316","#ef4444","#f54a18","#3978ff","#a855f7","#dc145c","#22c55e","#fff"];
+  for (let i = 0; i < 21; i++) {
+    grid.append(h("button", { class: "btn ghost", disabled: state.busy || !(state.mask & (1 << i)),
+      onclick: () => send("ir", i+1) }, labels[i] || h("span", { style: "color:" + colors[i-9] }, "● "), " " + (i+1)));
+  }
+  panel.append(h("h3", {}, cwcText("IR remote", "ИК-пульт", "红外遥控")), grid);
+  if (state.busy) panel.append(h("button", { class: "btn", onclick: () => send("ir", 0) }, t("Stop")));
+}
+
 function renderLiquid() {
   renderMonLc();
   const L = S.liquid; if (!L) return;
   const pill = $("#lc-pill");
   pill.classList.toggle("hidden", !L.connected);
-  if (L.connected) { pill.textContent = `💧 ${L.pump ? L.pump + " V" : t("pump off")} · ${t("fan")} ${L.fan ?? "—"}%`; pill.className = "lc-pill " + (L.flow === "fault" ? "bad" : "ok"); }
+  if (L.connected) { pill.textContent = L.cwc ? "💧 " + cwcSummary(L.cwc) : `💧 ${L.pump ? L.pump + " V" : t("pump off")} · ${t("fan")} ${L.fan ?? "—"}%`; pill.className = "lc-pill " + (L.flow === "fault" ? "bad" : "ok"); }
   $("#lc-na").classList.toggle("hidden", L.available);
   $("#lc-ui").classList.toggle("hidden", !L.available);
   if (!L.available) return;
@@ -1637,7 +1771,7 @@ function renderLiquid() {
   $("#lc-title").textContent = L.connected ? L.name : L.status === "connecting" ? t("Connecting to {0}…", c.name || c.address) : busy ? t("Searching…") : t("Not connected");
   const sub = [];
   if (L.connected) {
-    sub.push(L.generation ? `XMG Oasis ${L.generation}` : L.model || "");
+    sub.push(L.cwc ? "ESP32" : L.generation ? `XMG Oasis ${L.generation}` : L.model || "");
     sub.push(t("firmware {0}", L.fw || "?"));
     sub.push(c.address);
   } else if (c.address) {
@@ -1658,9 +1792,14 @@ function renderLiquid() {
     const cur = L.connected && d.address === c.address;
     f.append(h("div", { class: "lc-dev" }, h("div", {}, h("b", {}, d.name), h("div", { class: "muted tiny", style: "margin:0" }, `${d.address} · RSSI ${d.rssi ?? "?"} dBm`)),
       cur ? h("span", { class: "muted", style: "margin:0" }, t("Connected")) :
-        h("button", { class: "btn", onclick: () => lcPost("connect", { address: d.address }, t("Connected to {0}", d.name)) }, t("Connect"))));
+        h("button", { class: "btn", onclick: () => connectCooler(d) }, t("Connect"))));
   }
-  // live values
+  $("#lc-ui").classList.toggle("cwc-active", !!L.cwc);
+  if (L.cwc) {
+    nt.classList.add("hidden");
+    renderCwc(L);
+    return;
+  }
   const live = $("#lc-live"); live.innerHTML = "";
   const kpi = (k, v, cls) => h("div", { class: "card kpi" }, h("div", { class: "k" }, k), h("div", { class: "v " + (cls || "") }, v));
   const dim = !L.connected;
@@ -1815,7 +1954,6 @@ function renderFlydigi() {
   const sf = F.shortfall;                                                         // 1.8.2.8
   $("#fd-short").classList.toggle("hidden", !sf);
   if (sf) $("#fd-short").textContent = t("The cooler does not reach the set speed ({0} of {1} rpm): the limit of this model, or a weak charger — the top speeds need a PD charger of 18–20 W (BS2 Pro: 27 W).", sf.rpm, sf.target);
-  // live values
   const live = $("#fd-live"); live.innerHTML = "";
   const kpi = (k, v) => h("div", { class: "card kpi" }, h("div", { class: "k" }, k), h("div", { class: "v" }, v));
   const gearTxt = g => g ? `${g} · ${t(FD_GEAR_NAME[g])}` : "—";

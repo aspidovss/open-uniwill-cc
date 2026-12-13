@@ -557,3 +557,6 @@ svg.lc-curve text.draglbl{font-size:16px}
 /* 1.9.2.0: Flydigi BS curve — Apply / Save */
 .fd-curve-actions{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 14px;margin:0 0 12px}
 .fd-curve-actions .chk{margin:0}#fd-curve-state{flex:1;color:var(--warn)}
+
+#lc-ui:not(.cwc-active) > #cwc-panel, #lc-ui.cwc-active > #cwc-panel ~ * { display: none; }
+#cwc-panel h3 { margin-top: 16px; }

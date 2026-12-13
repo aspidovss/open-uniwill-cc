@@ -737,7 +737,7 @@ class LoadRules:
         except Exception:  # noqa: BLE001
             out["mode"] = None
         lc = self._lc()
-        out["lc_connected"] = int(getattr(lc, "link", None) is not None)
+        out["lc_connected"] = int(getattr(lc, "connected", False))
         out["lc_profile"] = lc.cfg.get("profile") if lc is not None else None
         fd = self._fd()
         fs = fd.status() if fd is not None else {}

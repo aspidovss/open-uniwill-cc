@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.9.4.2
+
+- **CWC1.0:** Firmware 1.1.0 adds Wi-Fi and access point controls, network status, a link to web settings and OTA, and a confirmed ESP32 restart.
+
+## 1.9.4.1
+
+- **Liquid cooling:** Added experimental CWC1.0 (ESP32) BLE support with key authentication, independent radiator and enclosure fan controls, pump relay, simulated flow and a 21-button infrared remote.
+
 ## 1.9.4
 
 - **Platforms:** Recognize the MECHREVO Yaoshi16Super GM6IX8B (Uniwill project 0x19). The platform profile is based on a read-only Windows 11 diagnostic report.
