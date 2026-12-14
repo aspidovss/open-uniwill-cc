@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.9.4.9
+
+**ESP32 CWC1.0**
+
+- The radiator fan now has separate minimum running and idle times. Both default to 180 seconds. Set either to zero to disable that limit. Profiles store both settings independently of the pump timers.
+- The temperature curve still controls fan speed. If it requests a stop too early, the fan runs at its minimum PWM until the timer expires. Overheat protection bypasses both timers.
+- The Pump and fans card shows the radiator fan's current PWM, control mode and countdown, with a shortcut to its curve.
+- The enclosure fan cools the power supply electronics and ESP32 independently of the radiator curve. New schedules default to one minute per hour at 50% PWM. Periodic ventilation remains off by default. Existing schedules are preserved.
+
 ## 1.9.4.8
 
 **ESP32 CWC1.0**

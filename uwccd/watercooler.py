@@ -268,6 +268,7 @@ class LiquidCooler:
         self.cfg = copy.deepcopy(DEFAULTS)
         saved = store.load_json(self.path, {}) or {}
         self.cfg.update(saved)
+        self.cfg["cwc_timing"] = {**LCV.CWC_TIMING, **self.cfg["cwc_timing"]}
         self.cfg["pump_idle"] = {**PUMP_IDLE, **(self.cfg.get("pump_idle") or {})}
         migrated = LCV.migrate(self.cfg, DEFAULT_TIERS, stored=bool(saved))   # 1.6.7 and older: tiers -> curves
         if migrated:
@@ -472,6 +473,7 @@ class LiquidCooler:
             for name in session.channels:
                 if state[name]["available"]:
                     await force(name, state[name]["maximum"])
+            session.radiator_hold(self._now(), cfg)
             self._sample_temp()
             return
 
@@ -497,7 +499,13 @@ class LiquidCooler:
             await session.control(dict(channel="pump", value=bool(pump)), True)
             session.timers(self._now(), cfg)
         if state["radiator"]["auto"]:
+            radiator = state["radiator"]
+            if session.radiator_hold(self._now(), cfg):
+                if not radiator["on"]:
+                    return
+                fan = max(fan, radiator["minimum"])
             await session.control(dict(channel="radiator", value=fan, on=True), True)
+            session.radiator_hold(self._now(), cfg)
 
     def cwc_snapshot(self):
         session = self.cwc

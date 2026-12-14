@@ -79,7 +79,8 @@ TEMP_SOURCES = ("max", "cpu", "gpu")
 PUMP_IDLE = {"enabled": False, "off_below": 50, "off_after": 60, "on_above": 55, "on_after": 10, "min_run": 120}
 
 
-CWC_TIMING = dict(min_on=180, min_off=180, periodic=False, interval=15, duration=3, pwm=50)
+CWC_TIMING = dict(min_on=180, min_off=180, fan_min_on=180, fan_min_off=180,
+                  periodic=False, interval=60, duration=1, pwm=50)
 
 
 def check_timing(values):
@@ -89,6 +90,7 @@ def check_timing(values):
     if out.keys() != CWC_TIMING.keys() or type(out["periodic"]) is not bool:
         raise ValueError("CWC timing")
     for key, low, high in (("min_on", 0, 1800), ("min_off", 0, 1800),
+                           ("fan_min_on", 0, 1800), ("fan_min_off", 0, 1800),
                            ("interval", 2, 60), ("duration", 1, 59), ("pwm", 1, 100)):
         if type(out[key]) is not int or not low <= out[key] <= high:
             raise ValueError(f"{key}: {low}..{high}")
@@ -328,7 +330,7 @@ def give_behaviour(cfg):
     n = 0
     for p in cfg.get("profiles") or []:
         if p.get("behaviour"):
-            p["behaviour"].setdefault("cwc_timing", dict(CWC_TIMING))
+            p["behaviour"]["cwc_timing"] = {**CWC_TIMING, **p["behaviour"].get("cwc_timing", {})}
         if not p.get("behaviour"):
             p["behaviour"] = behaviour_of(cfg)
             n += 1

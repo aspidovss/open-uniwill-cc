@@ -77,7 +77,7 @@ class CwcTimers(unittest.IsolatedAsyncioTestCase):
     async def test_periodic_independent(self):
         await self.tick(0)
         self.assertFalse(self.s["case"]["on"])
-        self.lc.cfg["cwc_timing"].update(periodic=True)
+        self.lc.cfg["cwc_timing"].update(periodic=True, interval=15, duration=3)
         for now, on in ((1, True), (181, False), (901, True), (3601, True)):
             await self.tick(now)
             self.assertEqual(self.s["case"]["on"], on)
@@ -86,6 +86,40 @@ class CwcTimers(unittest.IsolatedAsyncioTestCase):
         self.lc.cfg["cwc_timing"]["periodic"] = False
         await self.tick(3602)
         self.assertFalse(self.s["case"]["on"])
+
+    async def test_hourly_ventilation_without_radiator_demand(self):
+        self.lc.cfg["cwc_timing"].update(periodic=True)
+        self.lc.target = lambda mode: (0, 0)
+        for now, on in ((0, True), (60, False), (3599, False), (3600, True)):
+            await self.tick(now)
+            self.assertEqual(self.s["case"]["on"], on)
+            self.assertFalse(self.s["radiator"]["on"])
+
+    async def test_radiator_hold(self):
+        cfg = self.lc.cfg["cwc_timing"]
+        cfg.update(fan_min_on=60, fan_min_off=90)
+        fan = self.s["radiator"]
+        await self.tick(0)
+        self.lc.target = lambda mode: (75, 0)
+        await self.tick(10)
+        self.assertEqual(fan["target"], 75)
+        self.lc.target = lambda mode: (0, 0)
+        await self.tick(59)
+        self.assertTrue(fan["on"])
+        self.assertEqual(fan["target"], 30)
+        await self.tick(60)
+        self.assertFalse(fan["on"])
+        self.lc.target = lambda mode: (70, 0)
+        await self.tick(149)
+        self.assertFalse(fan["on"])
+        await self.tick(150)
+        self.assertTrue(fan["on"])
+        self.assertEqual(fan["target"], 70)
+        self.lc.target = lambda mode: (0, 0)
+        await self.tick(210)
+        await self.tick(211, 95)
+        self.assertTrue(fan["on"])
+        self.assertEqual(fan["target"], 90)
 
     def test_profile(self):
         timing = dict(lc_curves.CWC_TIMING, periodic=True, min_off=240)

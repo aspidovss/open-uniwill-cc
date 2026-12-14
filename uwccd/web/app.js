@@ -1871,7 +1871,7 @@ function renderFilling(L) {
 function renderCwcTimers(L, manual) {
   const tr = cwcText, state = L.cwc, tm = state.timing || {};
   const box = $("#cwc-timers .lc-calm"), status = $("#cwc-timer-status");
-  $("#cwc-timers h3").textContent = tr("Pump and enclosure ventilation", "Помпа и обдув корпуса", "水泵与机箱通风");
+  $("#cwc-timers h3").textContent = tr("Pump and fans", "Помпа и вентиляторы", "水泵与风扇");
   $("#cwc-heat-note").textContent = tr(
     "At 95 °C on CPU or GPU, the pump starts and both fans run at their limits. Normal control resumes below 85 °C for 30 s. Temperature monitoring is required.",
     "При 95 °C на CPU или GPU включается помпа и оба вентилятора работают на своих максимумах. Возврат к обычному режиму через 30 с ниже 85 °C. Нужен мониторинг температур.",
@@ -1880,6 +1880,9 @@ function renderCwcTimers(L, manual) {
   if (state.pumpAuto && tm.pumpLeft) info.push((state.pump
     ? tr("Pump can stop in", "До разрешения остановки помпы", "水泵可停止倒计时")
     : tr("Pump can restart in", "До разрешения запуска помпы", "水泵可启动倒计时")) + " " + tm.pumpLeft + " " + t("s"));
+  if (state.radiator.auto && tm.fanLeft) info.push((state.radiator.on
+    ? tr("Cooler fan can stop in", "До разрешения остановки вентилятора радиатора", "散热器风扇可停止倒计时")
+    : tr("Cooler fan can restart in", "До разрешения запуска вентилятора радиатора", "散热器风扇可启动倒计时")) + " " + tm.fanLeft + " " + t("s"));
   if (tm.ventLeft != null) info.push((tm.running ? tr("Ventilation ends in", "До конца обдува", "通风结束倒计时")
     : tr("Next start in", "До начала обдува", "下次通风倒计时")) + " " + tm.ventLeft + " " + t("s"));
   status.className = tm.hot ? "warn-text" : "muted";
@@ -1901,7 +1904,25 @@ function renderCwcTimers(L, manual) {
   box.replaceChildren(h("h4", {}, tr("Pump / Relay", "Помпа / Реле", "水泵 / 继电器")),
     field(tr("Minimum running time", "Минимальное время работы", "最短运行时间"), "min_on", 0, 1800, t("s")),
     field(tr("Minimum off time", "Минимальное время простоя", "最短停机时间"), "min_off", 0, 1800, t("s")),
-    h("h4", {}, tr("Enclosure fan", "Обдув корпуса", "机箱风扇")),
+    h("h4", {}, tr("Cooler fan", "Вентилятор радиатора", "散热器风扇")),
+    h("p", { class: "muted tiny" }, tr(
+      "The main radiator fan follows the temperature curve when Automatic is enabled. The ventilation schedule below never controls it.",
+      "Основной вентилятор СЖО в автоматическом режиме работает по температурной кривой. Расписание обдува на него не влияет.",
+      "自动模式下，主散热器风扇按照温度曲线运行，不受下方定时通风设置影响。")),
+    h("div", { class: "row wrap" },
+      h("strong", {}, (tm.hot ? tr("Overheat protection", "Защита от перегрева", "过热保护") :
+        state.radiator.auto ? tr("Temperature curve", "Температурная кривая", "温度曲线") : t("Manual")) +
+        " · PWM " + state.radiator.applied + "%"),
+      manual ? null : h("button", { class: "btn small", type: "button",
+        onclick: () => $("#lc-curves-card").scrollIntoView({ block: "start" }) },
+        tr("Edit curve", "Настроить кривую", "编辑曲线"))),
+    field(tr("Minimum running time", "Минимальное время работы", "最短运行时间"), "fan_min_on", 0, 1800, t("s")),
+    field(tr("Minimum off time", "Минимальное время простоя", "最短停机时间"), "fan_min_off", 0, 1800, t("s")),
+    h("h4", {}, tr("Enclosure fan", "Обдув электроники", "机箱风扇")),
+    h("p", { class: "muted tiny" }, tr(
+      "Cools the power supply electronics and ESP32. Use the manual switch or schedule short runs independently of the radiator curve.",
+      "Охлаждает силовую электронику блока питания и ESP32. Включается вручную или на короткое время по расписанию независимо от кривой радиатора.",
+      "为电源功率器件和 ESP32 散热。可手动开启或定时短暂运行，与散热器曲线无关。")),
     h("label", { class: "chk" }, h("input", { type: "checkbox", checked: cfg.periodic, disabled: !!preview || !state.case.available,
       onchange: e => { cfg.periodic = e.target.checked; e.target.blur(); save(); } }),
       tr("Periodic ventilation", "Периодический обдув", "定时通风")),
@@ -1935,7 +1956,7 @@ function renderCwc(L) {
   const unavailable = state.pumpDrive?.mode === "mosfet" && !state.pumpDrive.ready;
   panel.append(toggle(cwcSummary(state), state.pump, e => send("pump", e.target.checked), state.timing?.hot || unavailable && !state.pump));
   cwcPumpDetails(panel, state);
-  for (const [name, title] of [["radiator", t("Cooler fan")], ["case", cwcText("Enclosure fan", "Обдув корпуса", "机箱风扇")]]) {
+  for (const [name, title] of [["radiator", t("Cooler fan")], ["case", cwcText("Enclosure fan", "Обдув электроники", "机箱风扇")]]) {
     const f = state[name];
     const maximum = f.maximum ?? 100;
     const span = maximum - f.minimum;

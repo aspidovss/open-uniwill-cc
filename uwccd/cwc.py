@@ -105,6 +105,8 @@ class Session:
         self.hot = False
         self.cool_since = self.pump_since = self.last_pump = None
         self.vent_start = self.before_heat = None
+        self.fan_since = self.last_fan = None
+
         self.state = dict(pumpAuto=False, pump=None, pumpDrive=None, mask=0, busy=False, flow=None)
         self.state.update(firmware=None, capabilities=None, wifiMode=None, stationConnected=None,
                           apEnabled=None, hasProfile=None, testing=None, ssid=None, ipSource=None, ip=None)
@@ -359,6 +361,16 @@ class Session:
             self.cool_since = None
         return self.hot
 
+    def radiator_hold(self, now, cfg):
+        on = self.state["radiator"]["on"]
+        if on != self.last_fan:
+            self.fan_since = now if self.last_fan is not None or on else None
+            self.last_fan = on
+        limit = cfg["fan_min_on" if on else "fan_min_off"]
+        left = max(0, limit - (now - self.fan_since)) if self.fan_since is not None else 0
+        self.state["timing"]["fanLeft"] = round(left)
+        return left
+
     def timers(self, now, cfg):
         s = self.state
         if s["pump"] != self.last_pump:
@@ -368,6 +380,7 @@ class Session:
         limit = cfg["min_on" if s["pump"] else "min_off"]
         left = max(0, limit - (now - self.pump_since)) if self.pump_since is not None else 0
         timing = s["timing"] = dict(hot=self.hot, pumpLeft=round(left), ventLeft=None, running=False)
+        self.radiator_hold(now, cfg)
         enabled = cfg["periodic"] and s["case"]["available"] and (s["pumpAuto"] or s["radiator"]["auto"])
         if not enabled:
             stop = self.vent_start is not None
