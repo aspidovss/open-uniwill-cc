@@ -1914,9 +1914,9 @@ function renderCwc(L) {
   }
   if (state.radiator.minimum === 0 || state.case.minimum === 0) {
     panel.append(h("p", { class: "muted tiny" }, cwcText(
-      "At 0% PWM the fan channel stays enabled. Use its switch to turn it off.",
-      "При ШИМ 0% канал остаётся включённым. Для отключения используйте переключатель вентилятора.",
-      "PWM 为 0% 时通道仍启用。使用风扇开关关闭通道。")));
+      "With a minimum of 0%, the channel stays enabled at 0% PWM. Use its switch to turn it off.",
+      "При минимуме 0% канал остаётся включённым даже при нулевом ШИМ. Для отключения используйте переключатель вентилятора.",
+      "下限为 0% 时，PWM 为零也会保持通道启用。使用风扇开关关闭通道。")));
   }
   const manual = selected === "manual";
   $("#lc-curves-card").classList.toggle("hidden", manual);
@@ -2350,9 +2350,9 @@ function drawCurves(L) {
   $("#lc-curves-hint").textContent = laptop ? t("The cooler uses the curve of the laptop's current mode (●) if it has its own (✎), otherwise the common curve. The common curve is also the curve of the Automatic mode.")
     : t("The fan follows the curve between its points. Pump: one point per allowed voltage — drag it to the temperature it starts at (a step down waits until 3 °C below it); drag Off to the right to stop the pump below that temperature (Stop the pump when it is cool).");
   if (L.cwc) $("#lc-curves-hint").textContent = cwcText(
-    "Manual sliders show PWM directly. The curve maps 0–100% to each fan’s minimum and maximum. The pump switches on for any nonzero profile voltage. Drag Off to set the idle threshold.",
-    "Ползунки показывают ШИМ напрямую. На кривой 0% соответствует минимуму каждого вентилятора, 100% — максимуму. Любое ненулевое напряжение профиля включает помпу. Перетащите точку «Выкл» для настройки порога остановки.",
-    "手动滑块直接显示 PWM。曲线的 0–100% 对应各风扇的最小值和最大值。配置中任何非零电压均会开启水泵。拖动关闭点设置停泵阈值。");
+    "The curve sets PWM directly. Each fan switches off below its minimum, restarts at the minimum and stops increasing at its maximum. The pump switches on for any nonzero profile voltage. Drag Off to set the idle threshold.",
+    "Кривая задаёт ШИМ напрямую. Ниже своего минимума вентилятор выключается, при достижении минимума включается. Сверху ШИМ ограничен максимумом канала. Любое ненулевое напряжение профиля включает помпу. Перетащите точку «Выкл» для настройки порога остановки.",
+    "曲线直接设置 PWM。低于各自下限时风扇关闭，达到下限时重新开启，超过上限时按上限运行。配置中任何非零电压均会开启水泵。拖动关闭点设置停泵阈值。");
   const src = pick ? pick.curves : L.curves;
   const key = own && src[lcTab] ? lcTab : "common";
   const set = JSON.parse(JSON.stringify(src[key] || src.common));

@@ -876,8 +876,11 @@ class LiquidCooler:
             raw_p = max(raw_p, cs["pump"][LCV.pump_index(cs, avg + HYSTERESIS)][1], key=self._vidx)
         self.curve_raw = (raw_f, raw_p)
         if cur is not None and raw_p == cur[1] and abs(raw_f - cur[0]) < FAN_DEADBAND:
-            self._pending = None
-            return cur
+            # Even a one-point change can switch a CWC channel on or off.
+            crosses_minimum = self.cwc and self.cwc.crosses_fan_minimum(cur[0], raw_f)
+            if not crosses_minimum:
+                self._pending = None
+                return cur
         if cur is None:
             self._settled = (raw_f, raw_p)
             return self._settled

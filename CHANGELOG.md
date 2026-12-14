@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.9.4.7
+
+**ESP32 CWC1.0**
+
+- Automatic and Follow the laptop curves now set PWM directly. A 90% request gives 90% PWM when the configured maximum allows it.
+- Each automatic fan switches off below its own minimum, restarts at or above that threshold and respects its maximum. With a 30-100% range, 29% turns the fan off and 30% runs it at 30% PWM.
+
 ## 1.9.4.6
 
 - **CWC1.0 Standard 1.5.1:** Manual sliders show actual PWM limits. A fan with a zero minimum can reach 0% PWM while its channel stays enabled. Curve values remain relative to each fan's range.

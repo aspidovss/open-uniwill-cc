@@ -344,6 +344,13 @@ class Session:
                 except asyncio.TimeoutError:
                     self.state["ssid"] = None
 
+    def crosses_fan_minimum(self, previous, current):
+        for name in self.channels:
+            fan = self.state[name]
+            if fan["auto"] and (previous >= fan["minimum"]) != (current >= fan["minimum"]):
+                return True
+        return False
+
     def select_mode(self, mode):
         if mode not in ("auto", "laptop"):
             self.state["controlMode"] = "manual"
@@ -446,12 +453,18 @@ class Session:
                     raise ValueError("CWC fan range")
                 low = channel["minimum"]
                 high = channel["maximum"]
-                target = low + ((high - low) * value + 50) // 100
-                if automatic and channel["on"] == body["on"] and (not body["on"] or target == channel["target"]):
-                    return
+                # Curves specify PWM directly. Manual API values are slider positions.
+                on = body["on"]
+                if automatic:
+                    on = on and value >= low
+                    target = min(value, high)
+                    if channel["on"] == on and (not on or target == channel["target"]):
+                        return
+                else:
+                    target = low + ((high - low) * value + 50) // 100
                 channel["auto"] = automatic
-                channel["expected"] = (body["on"], target if body["on"] else channel["target"])
-                data = packet(self.channels[name], body["on"], target)
+                channel["expected"] = (on, target if on else channel["target"])
+                data = packet(self.channels[name], on, target if on else 0)
             elif name == "pump" and type(value) is bool:
                 if automatic and (not self.state["pumpAuto"] or self.state["pump"] == value):
                     return
