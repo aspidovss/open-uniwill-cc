@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.9.4.8
+
+**ESP32 CWC1.0**
+
+- The new Pump and enclosure ventilation card shows countdowns and saves timer settings in cooler profiles.
+- Automatic pump control now respects minimum running and idle times. Both default to 180 seconds.
+- The enclosure fan runs independently of the radiator curve. Optional periodic ventilation starts immediately and defaults to 3 minutes every 15 minutes at 50% PWM. It is disabled by default.
+- When Control Center detects 95 °C or higher on the CPU or GPU, it requests pump activation and both fans at their configured maximums, even in Manual mode. Normal control resumes after 30 seconds below 85 °C. This requires active temperature monitoring and a connected controller.
+
 ## 1.9.4.7
 
 **ESP32 CWC1.0**

@@ -102,6 +102,9 @@ class Session:
         self.flow_due = False
         self.fill_stop = None
         self.expected_pump = None
+        self.hot = False
+        self.cool_since = self.pump_since = self.last_pump = None
+        self.vent_start = self.before_heat = None
         self.state = dict(pumpAuto=False, pump=None, pumpDrive=None, mask=0, busy=False, flow=None)
         self.state.update(firmware=None, capabilities=None, wifiMode=None, stationConnected=None,
                           apEnabled=None, hasProfile=None, testing=None, ssid=None, ipSource=None, ip=None)
@@ -344,6 +347,40 @@ class Session:
                 except asyncio.TimeoutError:
                     self.state["ssid"] = None
 
+    def check_heat(self, now, temp):
+        if temp is not None and temp >= 95:
+            self.hot = True
+        if temp is None or temp >= 85 or not self.hot:
+            self.cool_since = None
+        elif self.cool_since is None:
+            self.cool_since = now
+        elif now - self.cool_since >= 30:
+            self.hot = False
+            self.cool_since = None
+        return self.hot
+
+    def timers(self, now, cfg):
+        s = self.state
+        if s["pump"] != self.last_pump:
+            # An already idle device has no known stop time at login.
+            self.pump_since = now if self.last_pump is not None or s["pump"] else None
+            self.last_pump = s["pump"]
+        limit = cfg["min_on" if s["pump"] else "min_off"]
+        left = max(0, limit - (now - self.pump_since)) if self.pump_since is not None else 0
+        timing = s["timing"] = dict(hot=self.hot, pumpLeft=round(left), ventLeft=None, running=False)
+        enabled = cfg["periodic"] and s["case"]["available"] and (s["pumpAuto"] or s["radiator"]["auto"])
+        if not enabled:
+            stop = self.vent_start is not None
+            self.vent_start = None
+            return left, False if stop else None
+        if self.vent_start is None:
+            self.vent_start = now
+        interval, duration = cfg["interval"] * 60, cfg["duration"] * 60
+        phase = (now - self.vent_start) % interval
+        running = phase < duration
+        timing.update(running=running, ventLeft=round((duration if running else interval) - phase))
+        return left, running
+
     def crosses_fan_minimum(self, previous, current):
         for name in self.channels:
             fan = self.state[name]
@@ -405,10 +442,14 @@ class Session:
             finally:
                 self.fill_stop = None
 
-    async def control(self, body, automatic=False, filling=False):
+    async def control(self, body, automatic=False, filling=False, override=False):
         async with self.lock:
             name = body["channel"]
             value = body["value"]
+            if self.hot and not override and (name in self.channels or name == "pump"):
+                if filling or automatic:
+                    return
+                raise ValueError("CWC overheating")
             if self.fill_stop and not filling and name != "network":
                 if automatic:
                     return
@@ -438,7 +479,9 @@ class Session:
             channel = None
             if name in self.channels:
                 channel = self.state[name]
-                if automatic and not channel["auto"]:
+                if name == "case" and body.get("auto"):
+                    raise ValueError("Use periodic ventilation")
+                if automatic and not override and not channel["auto"]:
                     return
                 if self.state.get("rangesPending") and body.get("on"):
                     if automatic:
@@ -462,17 +505,18 @@ class Session:
                         return
                 else:
                     target = low + ((high - low) * value + 50) // 100
-                channel["auto"] = automatic
+                if not override:
+                    channel["auto"] = automatic
                 channel["expected"] = (on, target if on else channel["target"])
                 data = packet(self.channels[name], on, target if on else 0)
             elif name == "pump" and type(value) is bool:
-                if automatic and (not self.state["pumpAuto"] or self.state["pump"] == value):
+                if automatic and ((not override and not self.state["pumpAuto"]) or self.state["pump"] == value):
                     return
                 if value and not self.pump_available:
                     if automatic:
                         return
                     raise ValueError("CWC pump PWM unavailable")
-                if not filling:
+                if not filling and not override:
                     self.state["pumpAuto"] = automatic
                 if filling and self.state["pump"] == value:
                     return

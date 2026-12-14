@@ -77,6 +77,7 @@ DEFAULTS = {
     "temp_source": "max",          # max | cpu | gpu (GPU falls back to the CPU while the GPU sleeps)
     "delay_up": 10, "delay_down": 30, "smooth": True,
     "pump_idle": PUMP_IDLE,
+    "cwc_timing": LCV.CWC_TIMING,
     "curves": None,                # 1.6.8: fan curve + pump steps, common and per laptop mode (lc_curves.py)
     "profile": None,               # cooler profile the curves came from
     "profiles": [],                # own cooler profiles
@@ -419,8 +420,13 @@ class LiquidCooler:
                             self._backoff = min(self._backoff * 2, 120.0)
                             self._changed()
                 elif self.cwc:
-                    if self.cwc.ready and self.priming is None:
-                        await self._cwc_tick(self.cwc)
+                    if self.cwc.ready:
+                        session = self.cwc
+                        session.check_heat(self._now(), self._read_temp("max"))
+                        if session.hot and session.fill_stop:
+                            session.fill_stop.set()
+                        if self.priming is None:
+                            await self._cwc_tick(session)
                 elif self.priming is None:
                     await self._apply_speed()
             except Exception as e:  # noqa: BLE001
@@ -444,20 +450,54 @@ class LiquidCooler:
         if not session.state["connected"]:
             raise ConnectionError("CWC offline")
         state = session.state
-        if not session.ready or not (state["pumpAuto"] or any(state[n]["auto"] for n in session.channels)):
+        if not session.ready:
+            return
+        cfg = self.cfg["cwc_timing"]
+        now = self._now()
+        left, vent = session.timers(now, cfg)
+        if session.pump_since is not None and state["pump"]:
+            self._pump_on_since = session.pump_since
+        self.cur = (self.cur[0], 7 if state["pump"] else 0)
+
+        async def force(name, value, on=True):
+            await session.control(dict(channel=name, value=value, on=on), automatic=True, override=True)
+
+        if session.hot:
+            if session.before_heat is None:
+                session.before_heat = copy.deepcopy(state)
+            if vent is False:
+                session.before_heat["case"]["on"] = False
+            await force("pump", True)
+            session.timers(self._now(), cfg)
+            for name in session.channels:
+                if state[name]["available"]:
+                    await force(name, state[name]["maximum"])
             self._sample_temp()
             return
-        if state["pump"] and not self.cur[1]:
-            self._pump_on_since = self._now()
-        self.cur = (self.cur[0], 7 if state["pump"] else 0)
-        mode = state.get("controlMode", "auto")
-        fan, pump = self.target(mode)
+
+        old = session.before_heat
+        if old:
+            if not state["pumpAuto"]:
+                await force("pump", old["pump"])
+            for name in session.channels:
+                if state[name]["available"] and not state[name]["auto"] and not (name == "case" and vent is not None):
+                    prior = old[name]
+                    await force(name, max(state[name]["minimum"], prior["target"]), prior["on"])
+            session.before_heat = None
+            self._settled = self._pending = None
+            self._temps.clear()
+        if vent is not None and state["case"]["available"]:
+            await force("case", max(cfg["pwm"], state["case"]["minimum"]), vent)
+        if not (state["pumpAuto"] or state["radiator"]["auto"]):
+            self._sample_temp()
+            return
+        fan, pump = self.target(state.get("controlMode", "auto"))
         self.cur = (fan, self.cur[1])
-        if state["pumpAuto"]:
+        if state["pumpAuto"] and not left:
             await session.control(dict(channel="pump", value=bool(pump)), True)
-        for name in session.channels:
-            if state[name]["auto"]:
-                await session.control(dict(channel=name, value=fan, on=mode != "off"), True)
+            session.timers(self._now(), cfg)
+        if state["radiator"]["auto"]:
+            await session.control(dict(channel="radiator", value=fan, on=True), True)
 
     def cwc_snapshot(self):
         session = self.cwc
@@ -759,9 +799,9 @@ class LiquidCooler:
     def _now():
         return time.monotonic()
 
-    def _read_temp(self):
+    def _read_temp(self, source=None):
         try:
-            return self.temp_fn(self.cfg.get("temp_source", "max"))
+            return self.temp_fn(source or self.cfg.get("temp_source", "max"))
         except TypeError:                         # a plain temperature function (tests)
             return self.temp_fn()
 
@@ -831,7 +871,7 @@ class LiquidCooler:
                 self._idle_mark = None
         elif avg < pi["off_below"]:
             self._idle_mark = self._idle_mark or now
-            if now - self._idle_mark >= pi["off_after"] and now - self._pump_on_since >= pi["min_run"]:
+            if now - self._idle_mark >= pi["off_after"] and (self.cwc or now - self._pump_on_since >= pi["min_run"]):
                 self._idle, self._idle_mark = True, None
                 log.info("cooler pump stopped: %.1f °C is below %d °C", avg, pi["off_below"])
         else:
@@ -938,7 +978,8 @@ class LiquidCooler:
                 if key != self.curve_key:         # another curve set (laptop mode changed): no waiting
                     self._settled, self._pending, self.curve_key = None, None, key
                 fan, pump = self._curve_target(cs, avg)
-                pump = self._curve_min_run(pump)
+                if not self.cwc:
+                    pump = self._curve_min_run(pump)
             pump = self._pump_idle(pump, avg)
         if calm and c.get("smooth", True) and not self._emergency and not self.guard:
             fan, pump = self._ramp(fan, pump)
@@ -1173,6 +1214,8 @@ class LiquidCooler:
                 c[k] = v
         if "smooth" in b:
             c["smooth"] = bool(b["smooth"])
+        if "cwc_timing" in b:
+            c["cwc_timing"] = LCV.check_timing(b["cwc_timing"])
         if "pump_idle" in b:
             c["pump_idle"] = self._check_idle({**c["pump_idle"], **b["pump_idle"]})
         if any(k in b for k in LCV.BEHAVIOUR_KEYS):
@@ -1285,6 +1328,8 @@ class LiquidCooler:
             if self._prime_task and not self._prime_task.done():
                 return
             if self.cwc:
+                if self.cwc.hot:
+                    raise ValueError("CWC overheating")
                 if not self.cwc.pump_available:
                     raise ValueError("CWC pump PWM unavailable")
                 self.priming = 0

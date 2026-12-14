@@ -74,13 +74,31 @@ BUILTIN_PROFILES = {
 }
 DEFAULT_PROFILE = "default"
 # "Behaviour" (Automatic / Follow the laptop / Controller): kept in a cooler profile with the curves since 1.6.11
-BEHAVIOUR_KEYS = ("temp_source", "delay_up", "delay_down", "smooth", "pump_idle")
+BEHAVIOUR_KEYS = ("temp_source", "delay_up", "delay_down", "smooth", "pump_idle", "cwc_timing")
 TEMP_SOURCES = ("max", "cpu", "gpu")
 PUMP_IDLE = {"enabled": False, "off_below": 50, "off_after": 60, "on_above": 55, "on_after": 10, "min_run": 120}
 
 
+CWC_TIMING = dict(min_on=180, min_off=180, periodic=False, interval=15, duration=3, pwm=50)
+
+
+def check_timing(values):
+    if not isinstance(values, dict):
+        raise ValueError("CWC timing")
+    out = {**CWC_TIMING, **values}
+    if out.keys() != CWC_TIMING.keys() or type(out["periodic"]) is not bool:
+        raise ValueError("CWC timing")
+    for key, low, high in (("min_on", 0, 1800), ("min_off", 0, 1800),
+                           ("interval", 2, 60), ("duration", 1, 59), ("pwm", 1, 100)):
+        if type(out[key]) is not int or not low <= out[key] <= high:
+            raise ValueError(f"{key}: {low}..{high}")
+    if out["duration"] >= out["interval"]:
+        raise ValueError("CWC duration must be shorter than the interval")
+    return out
+
+
 def _beh(up, down):
-    return {"temp_source": "max", "delay_up": up, "delay_down": down, "smooth": True, "pump_idle": dict(PUMP_IDLE)}
+    return {"temp_source": "max", "delay_up": up, "delay_down": down, "smooth": True, "pump_idle": dict(PUMP_IDLE), "cwc_timing": dict(CWC_TIMING)}
 
 
 BUILTIN_BEHAVIOUR = {"default": _beh(10, 30), "quiet": _beh(20, 60), "balanced": _beh(10, 30), "performance": _beh(5, 60)}
@@ -116,6 +134,8 @@ def check_behaviour(b, base=None):
             out[k] = v
     if "smooth" in b:
         out["smooth"] = bool(b["smooth"])
+    if "cwc_timing" in b:
+        out["cwc_timing"] = check_timing(b["cwc_timing"])
     if "pump_idle" in b:
         out["pump_idle"] = check_idle({**out["pump_idle"], **(b["pump_idle"] or {})})
     return out
@@ -307,6 +327,8 @@ def give_behaviour(cfg):
     profile then), so each profile carries its own from here on. Returns how many were changed."""
     n = 0
     for p in cfg.get("profiles") or []:
+        if p.get("behaviour"):
+            p["behaviour"].setdefault("cwc_timing", dict(CWC_TIMING))
         if not p.get("behaviour"):
             p["behaviour"] = behaviour_of(cfg)
             n += 1

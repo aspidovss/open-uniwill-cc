@@ -1835,9 +1835,9 @@ function cwcNetwork(panel, state, toggle, send) {
   } }, cwcText("Restart ESP32", "Перезапустить ESP32", "重启 ESP32")));
   panel.append(actions);
   if (caps & 4) panel.append(h("p", { class: "muted tiny" }, cwcText(
-    "Opening settings pauses both fan curves. Resume them manually after updating.",
-    "При открытии настроек обе кривые приостановятся. После обновления включите автоматику вручную.",
-    "打开设置将暂停两条风扇曲线。更新后请手动恢复。")));
+    "Opening settings pauses automatic cooling. Resume it manually after updating.",
+    "При открытии настроек автоматика приостановится. После обновления включите её вручную.",
+    "打开设置将暂停自动控制。更新后请手动恢复。")));
 }
 
 const cwcTabs = ["fill", "ir", "wifi"];
@@ -1868,6 +1868,48 @@ function renderFilling(L) {
   $("#cwc-panel").inert = !!L.cwc && pr != null;
 }
 
+function renderCwcTimers(L, manual) {
+  const tr = cwcText, state = L.cwc, tm = state.timing || {};
+  const box = $("#cwc-timers .lc-calm"), status = $("#cwc-timer-status");
+  $("#cwc-timers h3").textContent = tr("Pump and enclosure ventilation", "Помпа и обдув корпуса", "水泵与机箱通风");
+  $("#cwc-heat-note").textContent = tr(
+    "At 95 °C on CPU or GPU, the pump starts and both fans run at their limits. Normal control resumes below 85 °C for 30 s. Temperature monitoring is required.",
+    "При 95 °C на CPU или GPU включается помпа и оба вентилятора работают на своих максимумах. Возврат к обычному режиму через 30 с ниже 85 °C. Нужен мониторинг температур.",
+    "CPU 或 GPU 达到 95 °C 时，水泵开启，两个风扇以各自上限运行。低于 85 °C 持续 30 秒后恢复。需要温度监测。");
+  const info = [];
+  if (state.pumpAuto && tm.pumpLeft) info.push((state.pump
+    ? tr("Pump can stop in", "До разрешения остановки помпы", "水泵可停止倒计时")
+    : tr("Pump can restart in", "До разрешения запуска помпы", "水泵可启动倒计时")) + " " + tm.pumpLeft + " " + t("s"));
+  if (tm.ventLeft != null) info.push((tm.running ? tr("Ventilation ends in", "До конца обдува", "通风结束倒计时")
+    : tr("Next start in", "До начала обдува", "下次通风倒计时")) + " " + tm.ventLeft + " " + t("s"));
+  status.className = tm.hot ? "warn-text" : "muted";
+  status.textContent = tm.hot ? tr("Overheating protection active", "Активна защита от перегрева", "过热保护已启动")
+    : manual ? tr("Timers paused in Manual", "В ручном режиме таймеры отключены", "手动模式下计时器暂停") : info.join(" · ");
+  if (box.contains(document.activeElement)) return;
+  const preview = !manual && lcPick && L.profiles.find(p => p.id === lcPick)?.behaviour;
+  const cfg = { ...(preview || L.config).cwc_timing };
+  const save = () => lcBehPost({ cwc_timing: cfg });
+  const field = (label, key, min, max, unit) => h("label", { class: "calm-row" }, label,
+    h("span", { class: "row" }, h("input", { type: "number", class: "num", min, max, value: cfg[key], disabled: !!preview,
+      onchange: e => {
+        cfg[key] = Math.max(min, Math.min(max, Math.round(+e.target.value)));
+        cfg.duration = Math.min(cfg.duration, cfg.interval - 1);
+        e.target.value = cfg[key];
+        e.target.blur();
+        save();
+      } }), unit));
+  box.replaceChildren(h("h4", {}, tr("Pump / Relay", "Помпа / Реле", "水泵 / 继电器")),
+    field(tr("Minimum running time", "Минимальное время работы", "最短运行时间"), "min_on", 0, 1800, t("s")),
+    field(tr("Minimum off time", "Минимальное время простоя", "最短停机时间"), "min_off", 0, 1800, t("s")),
+    h("h4", {}, tr("Enclosure fan", "Обдув корпуса", "机箱风扇")),
+    h("label", { class: "chk" }, h("input", { type: "checkbox", checked: cfg.periodic, disabled: !!preview || !state.case.available,
+      onchange: e => { cfg.periodic = e.target.checked; e.target.blur(); save(); } }),
+      tr("Periodic ventilation", "Периодический обдув", "定时通风")),
+    field(tr("Start every", "Запускать каждые", "启动间隔"), "interval", 2, 60, t("min")),
+    field(tr("Run for", "Длительность обдува", "运行时间"), "duration", 1, cfg.interval - 1, t("min")),
+    field(tr("Fan speed", "Скорость вентилятора", "风扇速度"), "pwm", 1, 100, "% PWM"));
+}
+
 function renderCwc(L) {
   const state = L.cwc, panel = $("#cwc-panel");
   if (lcDrag || (panel.contains(document.activeElement) && document.activeElement.type === "range")) return;
@@ -1881,7 +1923,7 @@ function renderCwc(L) {
   wifi.replaceChildren();
   cwcNetwork(wifi, state, toggle, send);
   const modes = h("div", { class: "choices cwc-modes" });
-  const selected = state.pumpAuto || state.radiator.auto || state.case.auto ? state.controlMode || "auto" : "manual";
+  const selected = state.pumpAuto || state.radiator.auto ? state.controlMode || "auto" : "manual";
   for (const mode of CWC_MODES) {
     const active = selected === mode.id;
     const desc = mode.id === "manual" ? cwcText("Set fan PWM and switch the pump on or off.",
@@ -1891,7 +1933,7 @@ function renderCwc(L) {
   }
   panel.append(h("h3", {}, t("Cooling mode")), modes);
   const unavailable = state.pumpDrive?.mode === "mosfet" && !state.pumpDrive.ready;
-  panel.append(toggle(cwcSummary(state), state.pump, e => send("pump", e.target.checked), unavailable && !state.pump));
+  panel.append(toggle(cwcSummary(state), state.pump, e => send("pump", e.target.checked), state.timing?.hot || unavailable && !state.pump));
   cwcPumpDetails(panel, state);
   for (const [name, title] of [["radiator", t("Cooler fan")], ["case", cwcText("Enclosure fan", "Обдув корпуса", "机箱风扇")]]) {
     const f = state[name];
@@ -1903,12 +1945,13 @@ function renderCwc(L) {
     const duty = Math.min(maximum, Math.max(f.minimum, f.target ?? f.minimum));
     const relative = pwm => span ? Math.round((pwm - f.minimum) * 100 / span) : 0;
     const output = h("output", {}, duty + "%");
-    const slider = h("input", { type: "range", min: f.minimum, max: maximum, value: duty, disabled: !f.available || !f.on || span === 0 || state.rangesPending,
+    const locked = state.timing?.hot || (name === "case" && state.timing?.ventLeft != null);
+    const slider = h("input", { type: "range", min: f.minimum, max: maximum, value: duty, disabled: locked || !f.available || !f.on || span === 0 || state.rangesPending,
       oninput: e => { output.textContent = e.target.value + "%"; },
       onchange: e => { send(name, relative(+e.target.value), { on: true }); e.target.blur(); } });
     panel.append(h("div", { class: "row wrap" },
-      toggle(title, f.on, e => send(name, relative(duty), { on: e.target.checked }), (!f.available || state.rangesPending) && !f.on),
-      toggle(t("Automatic"), f.auto, e => send(name, relative(duty), { on: f.on, auto: e.target.checked }), !f.available || state.rangesPending),
+      toggle(title, f.on, e => send(name, relative(duty), { on: e.target.checked }), locked || (!f.available || state.rangesPending) && !f.on),
+      name === "case" ? null : toggle(t("Automatic"), f.auto, e => send(name, relative(duty), { on: f.on, auto: e.target.checked }), locked || !f.available || state.rangesPending),
       h("span", { class: "muted tiny" }, range)),
       h("label", { class: "slider" }, h("span", {}, "PWM " + f.applied + "%"), slider, output));
   }
@@ -1919,6 +1962,7 @@ function renderCwc(L) {
       "下限为 0% 时，PWM 为零也会保持通道启用。使用风扇开关关闭通道。")));
   }
   const manual = selected === "manual";
+  renderCwcTimers(L, manual);
   $("#lc-curves-card").classList.toggle("hidden", manual);
   if (!manual) {
     drawCurves(L);
@@ -2350,9 +2394,9 @@ function drawCurves(L) {
   $("#lc-curves-hint").textContent = laptop ? t("The cooler uses the curve of the laptop's current mode (●) if it has its own (✎), otherwise the common curve. The common curve is also the curve of the Automatic mode.")
     : t("The fan follows the curve between its points. Pump: one point per allowed voltage — drag it to the temperature it starts at (a step down waits until 3 °C below it); drag Off to the right to stop the pump below that temperature (Stop the pump when it is cool).");
   if (L.cwc) $("#lc-curves-hint").textContent = cwcText(
-    "The curve sets PWM directly. Each fan switches off below its minimum, restarts at the minimum and stops increasing at its maximum. The pump switches on for any nonzero profile voltage. Drag Off to set the idle threshold.",
-    "Кривая задаёт ШИМ напрямую. Ниже своего минимума вентилятор выключается, при достижении минимума включается. Сверху ШИМ ограничен максимумом канала. Любое ненулевое напряжение профиля включает помпу. Перетащите точку «Выкл» для настройки порога остановки.",
-    "曲线直接设置 PWM。低于各自下限时风扇关闭，达到下限时重新开启，超过上限时按上限运行。配置中任何非零电压均会开启水泵。拖动关闭点设置停泵阈值。");
+    "The radiator curve sets PWM directly. The radiator fan switches off below its minimum, restarts at the minimum and stops increasing at its maximum. The pump switches on for any nonzero profile voltage. Drag Off to set the idle threshold.",
+    "Кривая задаёт ШИМ вентилятора радиатора. Ниже минимума вентилятор выключается, при достижении минимума включается. Сверху ШИМ ограничен максимумом канала. Любое ненулевое напряжение профиля запрашивает включение помпы. Перетащите точку «Выкл» для настройки порога остановки.",
+    "曲线直接设置散热器风扇的 PWM。低于下限时风扇关闭，达到下限时重新开启，超过上限时按上限运行。配置中任何非零电压均会请求开启水泵。拖动关闭点设置停泵阈值。");
   const src = pick ? pick.curves : L.curves;
   const key = own && src[lcTab] ? lcTab : "common";
   const set = JSON.parse(JSON.stringify(src[key] || src.common));
@@ -2590,7 +2634,7 @@ $("#lc-prof-remove").addEventListener("click", () => { if (confirm(t("Remove thi
 $("#lc-prof-export").addEventListener("click", () => {
   const L = S.liquid, sel = $("#lc-prof"), p = L.profiles.find(x => x.id === sel.value);
   const name = p ? sel.options[sel.selectedIndex].textContent.replace(/ · .*$/, "") : t("Current curves");
-  const beh = p ? p.behaviour : Object.fromEntries(["temp_source", "delay_up", "delay_down", "smooth", "pump_idle"].map(k => [k, L.config[k]]));
+  const beh = p ? p.behaviour : Object.fromEntries(["temp_source", "delay_up", "delay_down", "smooth", "pump_idle", "cwc_timing"].map(k => [k, L.config[k]]));
   const data = { format: "uwcc-cooler-profile", version: 2, name, curves: p ? p.curves : L.curves, behaviour: beh || null };
   const blob = new Blob([JSON.stringify(data, null, 2) + "\n"], { type: "application/json" });
   const fn = "uwcc-cooler-" + (name.toLowerCase().replace(/[^a-z0-9а-яё]+/gi, "-").replace(/^-+|-+$/g, "") || "profile") + ".json";
@@ -2648,7 +2692,7 @@ function drawCalm(L) {
   if (pi.enabled) box.append(
     line(t("Stop below"), num(pi, "off_below", 30, 85, "°C", idle), h("span", { class: "muted" }, t("for")), num(pi, "off_after", 10, 900, t("s"), idle)),
     line(t("Start again above"), num(pi, "on_above", 32, 95, "°C", idle), h("span", { class: "muted" }, t("for")), num(pi, "on_after", 0, 120, t("s"), idle)),
-    line(t("Run at least"), num(pi, "min_run", 0, 1800, t("s"), idle), h("span", { class: "muted tiny" }, t("after each start, so the pump does not cycle"))));
+    ...(L.cwc ? [] : [line(t("Run at least"), num(pi, "min_run", 0, 1800, t("s"), idle), h("span", { class: "muted tiny" }, t("after each start, so the pump does not cycle")))]));
   const own = c.profile && (L.profiles || []).some(p => p.id === c.profile && !p.builtin);
   box.prepend(h("p", { class: "muted tiny lc-beh-note" }, pv ? t("The Behaviour of the profile picked in the list — Apply uses it with its curves.")
     : own ? t("The Behaviour belongs to the cooler profile: changes apply at once and are kept in the profile in use.")

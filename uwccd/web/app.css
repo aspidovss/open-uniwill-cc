@@ -558,7 +558,7 @@ svg.lc-curve text.draglbl{font-size:16px}
 .fd-curve-actions{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 14px;margin:0 0 12px}
 .fd-curve-actions .chk{margin:0}#fd-curve-state{flex:1;color:var(--warn)}
 
-#lc-ui:not(.cwc-active) > #cwc-panel, #lc-ui.cwc-active > #cwc-panel ~ *:not(#lc-curves-card):not(#lc-service), #lc-ui.cwc-active #lc-service > :last-child { display: none; }
+#lc-ui:not(.cwc-active) > :is(#cwc-panel,#cwc-timers), #lc-ui.cwc-active > #cwc-panel ~ *:not(#lc-curves-card):not(#lc-service):not(#cwc-timers), #lc-ui.cwc-active #lc-service > :last-child { display: none; }
 #cwc-panel h3 { margin-top: 16px; }
 #lc-ui.cwc-active #lc-service { grid-template-columns: 1fr; }
 .cwc-modes { margin-bottom: 16px; }
