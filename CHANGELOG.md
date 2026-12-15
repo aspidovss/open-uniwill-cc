@@ -1,5 +1,26 @@
 # Changelog
 
+## 1.9.4.12
+
+- Fixed Turbo profile validation when enabling Dynamic Boost. On systems with a fixed base TGP, saved profiles now keep the base TGP and the boost allowance in separate fields.
+- The CWC1.0 radiator fan chart shows the ESP32 PWM limits. Automatic control can run the fan at its configured maximum whenever the curve and timers call for it.
+- Read CWC Standard 1.8.1 flow telemetry flags and distinguish simulated flow from unmeasured flow. An optional display setting always shows simulated normal flow while connected. Simulated flow cannot enable PWUP.
+
+## 1.9.4.11
+
+**ESP32 CWC1.0 Standard 1.7.0 and later**
+
+- Set pump PWM manually or edit a separate temperature curve for MOSFET and Relay + MOSFET. Below the configured minimum the pump requests a stop, subject to the existing timers. The maximum caps running duty.
+- Relay + MOSFET can optionally run at 100% whenever on, limited by the controller maximum. The curve still controls switching. The option is saved with the cooling profile.
+- Thermal protection requests maximum pump duty. Pure relay control retains the on/off graph.
+
+## 1.9.4.10
+
+**ESP32 CWC1.0 Standard 1.6.0**
+
+- Recognize Relay + MOSFET mode and show live pump PWM limits, target and applied duty. The settings link opens the pump section on the ESP32.
+- Confirm pump commands using reported pump state and recheck the state after a timeout.
+
 ## 1.9.4.9
 
 **ESP32 CWC1.0**

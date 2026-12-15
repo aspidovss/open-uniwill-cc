@@ -18,7 +18,11 @@ class CwcTimers(unittest.IsolatedAsyncioTestCase):
         session.select_mode("auto")
 
         async def reply(data, expected):
-            if data[1] == 0x1c:
+            if data[1] == 0x4d:
+                self.assertEqual(expected, 0x4b)
+                self.assertEqual(data[2], 1)
+                self.s["pumpDrive"]["target"] = data[3]
+            elif data[1] == 0x1c:
                 session._pump_state(bool(data[2]))
             else:
                 name = {0x1B: "radiator", 0x40: "case"}[data[1]]
@@ -120,6 +124,69 @@ class CwcTimers(unittest.IsolatedAsyncioTestCase):
         await self.tick(211, 95)
         self.assertTrue(fan["on"])
         self.assertEqual(fan["target"], 90)
+
+    async def test_radiator_full_speed_preserves_threshold_and_timers(self):
+        cfg = self.lc.cfg["cwc_timing"]
+        cfg.update(fan_full=True, fan_min_on=10, fan_min_off=10)
+        fan = self.s["radiator"]
+        for now, pwm, on in ((0, 29, False), (1, 30, True), (10, 29, True),
+                             (11, 29, False), (20, 50, False), (21, 50, True)):
+            self.lc.target = lambda mode: (pwm, 0)
+            await self.tick(now)
+            self.assertEqual(fan["on"], on)
+            if on:
+                self.assertEqual(fan["target"], fan["maximum"])
+        cfg["fan_full"] = False
+        await self.tick(22)
+        self.assertEqual(fan["target"], 50)
+
+    async def test_pump_curve_and_full_speed(self):
+        lc = self.lc
+        self.s.update(firmware="1.8.0", pumpDrive=dict(mode="relay_mosfet", minimum=60,
+                      maximum=85, ready=True, target=80, applied=0))
+        drive = self.s["pumpDrive"]
+        curve = lc_curves.check_set(dict(fan=[[20, 0], [100, 100]], pump=[[0, 7]],
+                                         pump_pwm=[[20, 0], [60, 60], [100, 100]]))
+        lc.cfg.update(curves={"common": curve}, smooth=False, boost_fan=False, boost_pump=False)
+        lc.cfg["cwc_timing"].update(min_on=10, min_off=10)
+        lc.guard = lc._idle = False
+        lc._settled = lc.curve_key = lc._pending = None
+        lc.no_temps = lambda: False
+        lc.mode_fn = lambda: "office"
+        lc.cwc = self.session
+        lc.target = LiquidCooler.target.__get__(lc)
+        lc._sample_temp = lambda: lc.temp_avg
+        lc.temp_avg = 59
+        await self.tick(0)
+        self.assertFalse(self.s["pump"])
+        lc.temp_avg = 60
+        await self.tick(1)
+        self.assertTrue(self.s["pump"])
+        self.assertEqual(drive["target"], 60)
+        lc.temp_avg = 72
+        await self.tick(2)
+        self.assertEqual(drive["target"], 72)
+        lc.cfg["cwc_timing"]["pump_full"] = True
+        await self.tick(3)
+        self.assertEqual(drive["target"], 85)
+        lc.temp_avg = 59
+        await self.tick(4)
+        self.assertTrue(self.s["pump"])
+        await self.tick(11)
+        self.assertFalse(self.s["pump"])
+        lc.temp_avg = 72
+        await self.tick(20)
+        self.assertFalse(self.s["pump"])
+        await self.tick(21)
+        self.assertTrue(self.s["pump"])
+        self.assertEqual(drive["target"], 85)
+        lc.cfg["cwc_timing"]["pump_full"] = False
+        await self.tick(22)
+        self.assertEqual(drive["target"], 72)
+        drive["mode"] = "mosfet"
+        lc.cfg["cwc_timing"]["pump_full"] = True
+        await self.tick(23)
+        self.assertEqual(drive["target"], 72)
 
     def test_profile(self):
         timing = dict(lc_curves.CWC_TIMING, periodic=True, min_off=240)

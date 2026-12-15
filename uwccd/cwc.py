@@ -106,8 +106,10 @@ class Session:
         self.cool_since = self.pump_since = self.last_pump = None
         self.vent_start = self.before_heat = None
         self.fan_since = self.last_fan = None
+        self.before_full = None
 
-        self.state = dict(pumpAuto=False, pump=None, pumpDrive=None, mask=0, busy=False, flow=None)
+        self.state = dict(pumpAuto=False, pump=None, pumpDrive=None, mask=0, busy=False,
+                          flow=None, flowUnmeasured=None, flowSimulation=None)
         self.state.update(firmware=None, capabilities=None, wifiMode=None, stationConnected=None,
                           apEnabled=None, hasProfile=None, testing=None, ssid=None, ipSource=None, ip=None)
         self.ssid_parts = {}
@@ -127,6 +129,13 @@ class Session:
     def pump_available(self):
         drive = self.state["pumpDrive"]
         return not drive or drive["mode"] == "relay" or drive["ready"]
+
+    @property
+    def pump_pwm_available(self):
+        drive = self.state["pumpDrive"]
+        firmware = self.state.get("firmware") or "0.0.0"
+        return (bool(drive and drive["mode"] != "relay" and drive["ready"])
+                and tuple(map(int, firmware.split("."))) >= (1, 7, 0))
 
     def _pump_state(self, on):
         if on == self.state["pump"]:
@@ -197,7 +206,13 @@ class Session:
             if not 1 <= minimum <= maximum <= 100 or target > 100 or applied > 100:
                 return
             self._pump_state(bool(flags & 2))
-            self.state["pumpDrive"] = dict(mode="mosfet" if flags & 1 else "relay",
+            if flags & 0x30:
+                simulation = bool(flags & 0x20)
+                if simulation != self.state["flowSimulation"]:
+                    self.flow_due = True
+                self.state.update(flowUnmeasured=bool(flags & 0x10), flowSimulation=simulation)
+            mode = "relay_mosfet" if flags & 8 else "mosfet" if flags & 1 else "relay"
+            self.state["pumpDrive"] = dict(mode=mode,
                                            ready=bool(flags & 4), minimum=minimum, maximum=maximum,
                                            target=target, applied=applied)
         elif cmd == 0x43:
@@ -222,6 +237,9 @@ class Session:
             if not future.done():
                 if cmd == 127 and data[2] == sent:
                     future.set_exception(ValueError(f"CWC {sent:02X}: error {data[3]:02X}"))
+                elif sent == 0x1C:
+                    if cmd in (0x43, 0x4B) and self.state["pump"] == self.expected_pump:
+                        future.set_result(data)
                 elif cmd == expected:
                     future.set_result(data)
 
@@ -459,7 +477,7 @@ class Session:
         async with self.lock:
             name = body["channel"]
             value = body["value"]
-            if self.hot and not override and (name in self.channels or name == "pump"):
+            if self.hot and not override and (name in self.channels or name in ("pump", "pump_pwm")):
                 if filling or automatic:
                     return
                 raise ValueError("CWC overheating")
@@ -488,6 +506,24 @@ class Session:
                     raise ValueError("CWC restart unconfirmed") from None
                 if ack[2] != 1:
                     raise ValueError("CWC restart rejected")
+                return
+            if name == "pump_pwm":
+                if not self.pump_pwm_available:
+                    if automatic:
+                        return
+                    raise ValueError("CWC pump PWM control unavailable")
+                if type(value) is not int or not 1 <= value <= 100:
+                    raise ValueError("CWC pump PWM range")
+                if automatic and not override and not self.state["pumpAuto"]:
+                    return
+                drive = self.state["pumpDrive"]
+                target = max(drive["minimum"], min(drive["maximum"], value))
+                if not automatic:
+                    self.state["pumpAuto"] = body.get("auto") is True
+                    if self.state["pumpAuto"] and self.state.get("controlMode") in ("off", "manual", "high", "medium", "low"):
+                        self.state["controlMode"] = "auto"
+                if not body.get("auto") and target != drive["target"]:
+                    await self.request(packet(0x4D, 1, target), 0x4B)
                 return
             channel = None
             if name in self.channels:
@@ -545,6 +581,8 @@ class Session:
                     await self.sync()
             except asyncio.TimeoutError:
                 await self.sync()
+                if name == "pump" and self.state["pump"] == value:
+                    return
                 raise ValueError("CWC timeout, state refreshed") from None
             finally:
                 self.expected_pump = None

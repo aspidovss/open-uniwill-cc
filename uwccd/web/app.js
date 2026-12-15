@@ -1676,12 +1676,23 @@ function promptCoolerKey(d, connect) {
   dialog.showModal();
 }
 
+function cwcPumpUsesPwm(drive) {
+  return drive?.mode === "mosfet" || drive?.mode === "relay_mosfet";
+}
+
+function cwcPumpCanSetPwm(state) {
+  const [major, minor] = (state?.firmware || "").split(".").map(Number);
+  return cwcPumpUsesPwm(state?.pumpDrive) && (major > 1 || (major === 1 && minor >= 7));
+}
+
 function cwcPumpBar(state) {
   const drive = state.pumpDrive;
   const on = t(state.pump ? "On" : "Off");
-  if (drive?.mode !== "mosfet") return monitorBar("pump", t("Pump"), on, state.pump ? 100 : 0);
+  if (!cwcPumpUsesPwm(drive)) return monitorBar("pump", t("Pump"), on, state.pump ? 100 : 0);
+  const mode = drive.mode === "relay_mosfet"
+    ? cwcText("Relay + MOSFET", "Реле + MOSFET", "继电器 + MOSFET") : "MOSFET PWM";
   const pwm = drive.ready ? drive.applied + "%" : "—";
-  return monitorBar("pump", t("Pump") + " · MOSFET PWM", on + " · " + pwm, drive.ready ? drive.applied : 0);
+  return monitorBar("pump", t("Pump") + " · " + mode, on + " · " + pwm, drive.ready ? drive.applied : 0);
 }
 
 function cwcPumpDetails(panel, state) {
@@ -1701,16 +1712,24 @@ function cwcPumpDetails(panel, state) {
       cwcText("PWM output unavailable", "Выход ШИМ недоступен", "PWM 输出不可用")));
   }
   if (state.ip && [1, 2].includes(state.ipSource)) {
-    row.append(h("a", { class: "btn ghost sm", href: "http://" + state.ip + "/", target: "_blank", rel: "noopener noreferrer" },
+    row.append(h("a", { class: "btn ghost sm", href: "http://" + state.ip + "/#pump", target: "_blank", rel: "noopener noreferrer" },
       cwcText("Pump settings on ESP32", "Настройки помпы на ESP32", "ESP32 水泵设置")));
   }
   panel.append(row);
 }
 
-function cwcSummary(state) {
-  return t("Pump") + " " + t(state.pump ? "on" : "off") + " · " +
-    cwcText("Flow (simulated)", "Поток (эмуляция)", "流量（模拟）") + " " +
-    (state.flow === 2 ? t("Normal") : t("off"));
+function cwcSummary(state, displayFlowOk) {
+  const power = t("Pump") + " " + t(state.pump ? "on" : "off");
+  const normal = cwcText("Flow normal (simulated)", "Поток в норме (симуляция)", "流量正常（模拟）");
+  if (displayFlowOk) return power + " · " + normal;
+  const unmeasured = cwcText("Flow unmeasured", "Поток не измеряется", "未测量流量");
+  if (state.flowSimulation === false) return power + " · " + unmeasured;
+  const flow = state.flowSimulation === true ? (state.pump ? 2 : 0) : state.flow;
+  if (flow !== 0 && flow !== 2) return power + " · " + unmeasured;
+  const simulated = flow === 2
+    ? normal
+    : cwcText("No flow (simulated)", "Нет потока (симуляция)", "无流量（模拟）");
+  return power + " · " + simulated;
 }
 
 let cwcPolling = false, cwcUploading = false;
@@ -1864,7 +1883,7 @@ function renderFilling(L) {
   const pr = L.priming;
   $("#lc-prime-bar").style.width = pr != null ? `${Math.round(pr / 8 * 100)}%` : "0";
   $("#lc-prime").textContent = pr != null ? t("Stop ({0}/8)", pr) : t("Start");
-  $("#lc-prime").disabled = !L.connected || (pr == null && L.cwc?.pumpDrive?.mode === "mosfet" && !L.cwc.pumpDrive.ready);
+  $("#lc-prime").disabled = !L.connected || (pr == null && cwcPumpUsesPwm(L.cwc?.pumpDrive) && !L.cwc.pumpDrive.ready);
   $("#cwc-panel").inert = !!L.cwc && pr != null;
 }
 
@@ -1953,9 +1972,34 @@ function renderCwc(L) {
       onclick: () => lcPost("config", { mode: mode.id }) }, h("h4", {}, t(mode.name)), h("p", {}, desc)));
   }
   panel.append(h("h3", {}, t("Cooling mode")), modes);
-  const unavailable = state.pumpDrive?.mode === "mosfet" && !state.pumpDrive.ready;
-  panel.append(toggle(cwcSummary(state), state.pump, e => send("pump", e.target.checked), state.timing?.hot || unavailable && !state.pump));
+  const unavailable = cwcPumpUsesPwm(state.pumpDrive) && !state.pumpDrive.ready;
+  const displayFlowOk = !!L.config.cwc_display_flow_ok;
+  panel.append(
+    toggle(cwcSummary(state, L.connected && displayFlowOk), state.pump, e => send("pump", e.target.checked),
+      state.timing?.hot || unavailable && !state.pump),
+    toggle(cwcText("Always show simulated normal flow (display only)",
+      "Всегда показывать «Поток в норме (симуляция)» (только индикация)",
+      "始终显示流量正常（模拟，仅用于显示）"), displayFlowOk,
+      e => lcPost("config", { cwc_display_flow_ok: e.target.checked })));
   cwcPumpDetails(panel, state);
+  if (cwcPumpCanSetPwm(state)) {
+    const drive = state.pumpDrive;
+    const unavailable = !drive.ready || !!state.timing?.hot;
+    const full = drive.mode === "relay_mosfet" && !!L.config.cwc_timing.pump_full;
+    if (drive.mode === "relay_mosfet") panel.append(toggle(cwcText(
+      "100% when on (limited by ESP32 maximum)",
+      "При включении — 100% (с учётом максимума ESP32)",
+      "开启时固定为 100%（受 ESP32 上限限制）"), full,
+      e => lcBehPost({ cwc_timing: { ...L.config.cwc_timing, pump_full: e.target.checked } }), unavailable));
+    const output = h("output", {}, drive.target + "%");
+    const slider = h("input", { type: "range", min: drive.minimum, max: drive.maximum, value: drive.target,
+      disabled: unavailable || full || drive.minimum === drive.maximum,
+      oninput: e => { output.textContent = e.target.value + "%"; },
+      onchange: e => { send("pump_pwm", +e.target.value); e.target.blur(); } });
+    panel.append(toggle(t("Automatic"), state.pumpAuto,
+      e => send("pump_pwm", drive.target, { auto: e.target.checked }), unavailable),
+      h("label", { class: "slider" }, h("span", {}, cwcText("Pump PWM", "ШИМ помпы", "水泵 PWM")), slider, output));
+  }
   for (const [name, title] of [["radiator", t("Cooler fan")], ["case", cwcText("Enclosure fan", "Обдув электроники", "机箱风扇")]]) {
     const f = state[name];
     const maximum = f.maximum ?? 100;
@@ -1973,6 +2017,12 @@ function renderCwc(L) {
     panel.append(h("div", { class: "row wrap" },
       toggle(title, f.on, e => send(name, relative(duty), { on: e.target.checked }), locked || (!f.available || state.rangesPending) && !f.on),
       name === "case" ? null : toggle(t("Automatic"), f.auto, e => send(name, relative(duty), { on: f.on, auto: e.target.checked }), locked || !f.available || state.rangesPending),
+      name === "radiator" ? toggle(cwcText(
+        "100% when on in Automatic (limited by ESP32 maximum)",
+        "В автоматике — 100% при включении (до максимума ESP32)",
+        "自动模式开启时固定为 100%（受 ESP32 上限限制）"), !!L.config.cwc_timing.fan_full,
+        e => lcBehPost({ cwc_timing: { ...L.config.cwc_timing, fan_full: e.target.checked } }),
+        locked || !f.available || state.rangesPending) : null,
       h("span", { class: "muted tiny" }, range)),
       h("label", { class: "slider" }, h("span", {}, "PWM " + f.applied + "%"), slider, output));
   }
@@ -2097,7 +2147,9 @@ function renderLiquid() {
   $("#lc-hwoc-box").classList.toggle("hidden", !hw.supported);
   $("#lc-hwoc").checked = !!hw.enabled;
   const reason = { "off": "", "cooler not connected": t("waiting for the cooler"), "waiting for coolant flow": t("waiting for coolant flow"),
-    "no coolant flow": t("no coolant flow — off"), "not supported on this laptop": "" }[hw.reason] ?? (hw.reason || "");
+    "no coolant flow": t("no coolant flow — off"),
+    "coolant flow unmeasured": cwcText("Coolant flow unmeasured", "Поток жидкости не измеряется", "未测量冷却液流量"),
+    "not supported on this laptop": "" }[hw.reason] ?? (hw.reason || "");
   $("#lc-hwoc-state").textContent = !hw.enabled ? "" : hw.active
     ? t("Active: EC liquid-cooling table{0}, power level {1}", hw.table_loaded === false ? " " + t("(the EC did not confirm it)") : "", hw.level ?? "—")
     : reason;
@@ -2426,7 +2478,16 @@ function drawCurves(L) {
   if (pick) $("#lc-curves-hint").textContent = t("Preview of the profile “{0}”: press Apply to use it.", sel.options[sel.selectedIndex].textContent);
   const active = !pick && L.connected && ["auto", "laptop", "ec"].includes(c.mode) && L.curve_key === key ? L : null;
   const ed = $("#lc-editors"); ed.innerHTML = "";
-  ed.append(lcFanEditor(set, key, readonly, active), lcPumpEditor(set, key, readonly, active));
+  const pumpDrive = L.cwc?.pumpDrive;
+  const radiatorLimits = L.cwc?.rangesPending ? null : L.cwc?.radiator;
+  ed.append(lcFanEditor(set, key, readonly, active, null, radiatorLimits?.available ? radiatorLimits : null),
+    cwcPumpCanSetPwm(L.cwc)
+      ? lcFanEditor(set, key, readonly, active, pumpDrive)
+      : lcPumpEditor(set, key, readonly, active));
+  if (cwcPumpCanSetPwm(L.cwc) && !pick) $("#lc-curves-hint").textContent = cwcText(
+    "Set pump PWM by temperature. Below Min the pump stops, subject to the pump timers. At Min or above it follows the curve up to Max. At 100% when on, the curve only controls switching.",
+    "Ниже Min помпа выключается с учётом таймеров. От Min до Max скорость задаёт кривая. В режиме «При включении — 100%» кривая управляет только включением и отключением.",
+    "低于 Min 时水泵按计时器停机。达到 Min 后按曲线运行，最高为 Max。固定 100% 时曲线只控制开关。");
   for (const id of ["lc-prof", "lc-prof-apply", "lc-prof-save", "lc-prof-copy", "lc-prof-remove", "lc-prof-import"]) if (viewOnly) $("#" + id).disabled = true;
   if (!viewOnly) { $("#lc-prof").disabled = $("#lc-prof-import").disabled = false; $("#lc-prof-copy").disabled = !!pick; if (pick) $("#lc-prof-save").disabled = true; }
 }
@@ -2492,9 +2553,18 @@ function lcPlot(w, hgt, ymin, ymax) {
   return P;
 }
 function lcPointer(svg, e) { const r = svg.getBoundingClientRect(), vb = svg.viewBox.baseVal; return [(e.clientX - r.left) / r.width * vb.width, (e.clientY - r.top) / r.height * vb.height]; }
-function lcFanEditor(set, key, readonly, L) {
-  const W = 640, H = 230, P = lcPlot(W, H, 0, 100), svg = lcSvg(W, H), pts = set.fan;
+function lcFanEditor(set, key, readonly, L, pump = null, limits = pump) {
+  const W = 640, H = 230, P = lcPlot(W, H, 0, 100), svg = lcSvg(W, H);
+  const pts = pump ? (set.pump_pwm || [[LCX0, pump.target], [LCX1, pump.target]]).map(point => [...point]) : set.fan;
+  const persist = () => {
+    if (pump) set.pump_pwm = pts;
+    lcPostCurve(key, set);
+  };
   lcAxes(svg, P, [[0, "0%"], [25, "25%"], [50, "50%"], [75, "75%"], [100, "100%"]]);
+  if (limits) for (const limit of new Set([limits.minimum, limits.maximum])) {
+    svg.append(lcEl("line", { x1: P.left, x2: P.right, y1: P.y(limit), y2: P.y(limit),
+      stroke: "#e49a32", "stroke-dasharray": "6 5", "pointer-events": "none" }));
+  }
   const path = lcEl("polyline", { class: "line" + (readonly === true ? " ro" : "") }); svg.append(path);
   const dots = lcEl("g", {}); svg.append(dots);
   const redraw = () => {
@@ -2526,11 +2596,11 @@ function lcFanEditor(set, key, readonly, L) {
       p[0] = Math.max(lo, Math.min(hi, P.tx(mx))); p[1] = Math.max(dlo, Math.min(dhi, Math.round(P.vy(my))));
       redraw();
     });
-    const end = ev => { if (!lcDrag) return; if (svg.hasPointerCapture(ev.pointerId)) svg.releasePointerCapture(ev.pointerId); lcDrag = null; lcPostCurve(key, set); };
+    const end = ev => { if (!lcDrag) return; if (svg.hasPointerCapture(ev.pointerId)) svg.releasePointerCapture(ev.pointerId); lcDrag = null; persist(); };
     svg.addEventListener("pointerup", end); svg.addEventListener("pointercancel", end);
     dots.addEventListener("dblclick", ev => {
       const c = ev.target.closest && ev.target.closest(".pt"); if (!c) return;
-      ev.stopPropagation(); if (pts.length > 2) { pts.splice(+c.dataset.i, 1); lcPostCurve(key, set); }
+      ev.stopPropagation(); if (pts.length > 2) { pts.splice(+c.dataset.i, 1); persist(); }
     });
   }
   if (!readonly) svg.addEventListener("dblclick", ev => {
@@ -2540,13 +2610,16 @@ function lcFanEditor(set, key, readonly, L) {
     const k = pts.findIndex(p => p[0] > tc), ins = k < 0 ? pts.length : k;
     const prev = pts[ins - 1], next = pts[ins];
     const duty = prev && next ? Math.round(prev[1] + (next[1] - prev[1]) * (tc - prev[0]) / (next[0] - prev[0])) : (prev || next)[1];
-    pts.splice(ins, 0, [tc, duty]); lcPostCurve(key, set);
+    pts.splice(ins, 0, [tc, duty]); persist();
   });
-  if (L && L.fan != null) lcSensorDots(L).forEach((d, k) => {
-    const v = d.main && !L.cwc ? L.fan : lcFanAt(set, d.temp);
+  if (L && (pump || L.fan != null)) lcSensorDots(L).forEach((d, k) => {
+    const v = pump ? (d.main ? pump.applied : lcFanAt({ fan: pts }, d.temp))
+      : d.main && !L.cwc ? L.fan : lcFanAt(set, d.temp);
     lcCross(svg, P, d.temp, v, `${d.who ? d.who + " " : ""}${d.temp} °C · ${v} %`, k > 0);
   });
-  return h("div", { class: "lc-ed" }, h("h4", {}, t("Cooler fan")), svg);
+  const title = pump ? cwcText("Pump PWM", "ШИМ помпы", "水泵 PWM") : t("Cooler fan");
+  const range = limits ? " · Min " + limits.minimum + "% · Max " + limits.maximum + "%" : "";
+  return h("div", { class: "lc-ed" }, h("h4", {}, title + range), svg);
 }
 // Pump: one point per allowed voltage (7 / 8 / 11 V, or the own limits), moved only along the temperature: the
 // temperature from which the pump runs at that voltage or more. A voltage whose point sits on the next one is not used.

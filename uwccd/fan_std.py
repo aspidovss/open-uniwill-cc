@@ -544,11 +544,19 @@ class PowerManagerStd(PowerManager):
                 raise ValueError(f"TCC offset 0..{lim['tcc_max']}")
             cpu["TccOffset"] = v
         g = data.get("GPU") or {}
+        if "DynamicBoostSwitch" in g:
+            gpu["DynamicBoostSwitch"] = 1 if g["DynamicBoostSwitch"] else 0
         if "ConfigurableTGPSwitch" in g:
             gpu["ConfigurableTGPSwitch"] = 1 if g["ConfigurableTGPSwitch"] else 0
-        if "ConfigurableTGPTarget" in g:
-            v = int(g["ConfigurableTGPTarget"])
-            hi = lim["tgp_max"] + (self.smapc["DynamicBoost"] if not gpu["DynamicBoostSwitch"] else 0)
+        if gpu["DynamicBoostSwitch"] and lim["db_support"] and not lim["ctgp_support"]:
+            # A legacy Turbo profile can carry base TGP + Dynamic Boost in the cTGP field.
+            gpu["ConfigurableTGPTarget"] = lim["tgp_default"]
+            gpu["ConfigurableTGPSwitch"] = 0
+        elif "ConfigurableTGPTarget" in g or "DynamicBoostSwitch" in g:
+            v = int(g.get("ConfigurableTGPTarget", gpu["ConfigurableTGPTarget"]))
+            hi = lim["tgp_max"] + (lim["db_max"] if not gpu["DynamicBoostSwitch"] else 0)
+            if gpu["DynamicBoostSwitch"] and lim["tgp_max"] < v <= lim["tgp_max"] + lim["db_max"]:
+                v = lim["tgp_max"]
             if not lim["tgp_default"] <= v <= max(hi, lim["tgp_default"]):
                 raise ValueError(f"cTGP {lim['tgp_default']}..{hi} W")
             gpu["ConfigurableTGPTarget"] = v
@@ -561,8 +569,6 @@ class PowerManagerStd(PowerManager):
             if v != gpu.get("TargetTemperature") and not lo <= v <= hi:
                 raise ValueError(f"GPU temperature limit {lo}..{hi} °C")
             gpu["TargetTemperature"] = v
-        if "DynamicBoostSwitch" in g:
-            gpu["DynamicBoostSwitch"] = 1 if g["DynamicBoostSwitch"] else 0
         if "DynamicBoost" in g:
             v = int(g["DynamicBoost"])
             if not 0 <= v <= lim["db_max"]:

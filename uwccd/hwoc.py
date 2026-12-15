@@ -67,6 +67,10 @@ class LiquidHWOC(threading.Thread):
         if not st.get("connected"):
             self._flow_ok_since = None
             return False, "cooler not connected"
+        # CWC has no protocol for reporting flow verified by a physical sensor.
+        if st.get("cwc") is not None:
+            self._flow_ok_since = None
+            return False, "coolant flow unmeasured"
         if st.get("flow") != "ok":
             self._flow_ok_since = None
             return False, "waiting for coolant flow" if st.get("flow") in ("starting", "unknown") else "no coolant flow"

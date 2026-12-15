@@ -78,6 +78,7 @@ DEFAULTS = {
     "delay_up": 10, "delay_down": 30, "smooth": True,
     "pump_idle": PUMP_IDLE,
     "cwc_timing": LCV.CWC_TIMING,
+    "cwc_display_flow_ok": False,
     "curves": None,                # 1.6.8: fan curve + pump steps, common and per laptop mode (lc_curves.py)
     "profile": None,               # cooler profile the curves came from
     "profiles": [],                # own cooler profiles
@@ -469,6 +470,7 @@ class LiquidCooler:
             if vent is False:
                 session.before_heat["case"]["on"] = False
             await force("pump", True)
+            await force("pump_pwm", 100)
             session.timers(self._now(), cfg)
             for name in session.channels:
                 if state[name]["available"]:
@@ -479,6 +481,8 @@ class LiquidCooler:
 
         old = session.before_heat
         if old:
+            if old.get("pumpDrive"):
+                await force("pump_pwm", old["pumpDrive"]["target"])
             if not state["pumpAuto"]:
                 await force("pump", old["pump"])
             for name in session.channels:
@@ -488,22 +492,39 @@ class LiquidCooler:
             session.before_heat = None
             self._settled = self._pending = None
             self._temps.clear()
+        drive = state["pumpDrive"]
+        full = session.pump_pwm_available and drive["mode"] == "relay_mosfet" and cfg.get("pump_full")
+        if full:
+            if session.before_full is None:
+                session.before_full = drive["target"]
+            await force("pump_pwm", drive["maximum"])
+        elif session.before_full is not None:
+            if session.pump_pwm_available:
+                await force("pump_pwm", session.before_full)
+            session.before_full = None
         if vent is not None and state["case"]["available"]:
             await force("case", max(cfg["pwm"], state["case"]["minimum"]), vent)
         if not (state["pumpAuto"] or state["radiator"]["auto"]):
             self._sample_temp()
             return
+        self._cwc_duty = None
         fan, pump = self.target(state.get("controlMode", "auto"))
         self.cur = (fan, self.cur[1])
-        if state["pumpAuto"] and not left:
-            await session.control(dict(channel="pump", value=bool(pump)), True)
-            session.timers(self._now(), cfg)
+        if state["pumpAuto"]:
+            if self._cwc_duty is not None and not full and (state["pump"] if left else pump):
+                duty = max(drive["minimum"], self._cwc_duty)
+                await session.control(dict(channel="pump_pwm", value=duty), automatic=True)
+            if not left:
+                await session.control(dict(channel="pump", value=bool(pump)), True)
+                session.timers(self._now(), cfg)
         if state["radiator"]["auto"]:
             radiator = state["radiator"]
             if session.radiator_hold(self._now(), cfg):
                 if not radiator["on"]:
                     return
                 fan = max(fan, radiator["minimum"])
+            if cfg.get("fan_full") and fan >= radiator["minimum"]:
+                fan = radiator["maximum"]
             await session.control(dict(channel="radiator", value=fan, on=True), True)
             session.radiator_hold(self._now(), cfg)
 
@@ -988,6 +1009,10 @@ class LiquidCooler:
                 fan, pump = self._curve_target(cs, avg)
                 if not self.cwc:
                     pump = self._curve_min_run(pump)
+            if (self.cwc and self.cwc.pump_pwm_available and m in ("auto", "laptop")
+                    and "pump_pwm" in cs and avg is not None):
+                self._cwc_duty = LCV.fan_at({"fan": cs["pump_pwm"]}, avg)
+                pump = 7 if self._cwc_duty >= self.cwc.state["pumpDrive"]["minimum"] else 0
             pump = self._pump_idle(pump, avg)
         if calm and c.get("smooth", True) and not self._emergency and not self.guard:
             fan, pump = self._ramp(fan, pump)
@@ -1235,6 +1260,10 @@ class LiquidCooler:
         for k in ("notify_flow", "flow_guard", "boost_fan", "boost_pump"):
             if k in b:
                 c[k] = bool(b[k])
+        if "cwc_display_flow_ok" in b:
+            if type(b["cwc_display_flow_ok"]) is not bool:
+                raise ValueError("cwc_display_flow_ok must be a boolean")
+            c["cwc_display_flow_ok"] = b["cwc_display_flow_ok"]
         if "rgb" in b:
             r = b["rgb"]
             rgb = dict(c["rgb"])

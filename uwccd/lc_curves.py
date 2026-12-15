@@ -48,7 +48,7 @@ def clamp_set(cs, running=None):
             continue
         out.append([t, v])
         last = v
-    return {"fan": cs["fan"], "pump": out}
+    return {**cs, "pump": out}
 
 
 def clamp_curves(curves, running=None):
@@ -80,14 +80,14 @@ PUMP_IDLE = {"enabled": False, "off_below": 50, "off_after": 60, "on_above": 55,
 
 
 CWC_TIMING = dict(min_on=180, min_off=180, fan_min_on=180, fan_min_off=180,
-                  periodic=False, interval=60, duration=1, pwm=50)
+                  periodic=False, interval=60, duration=1, pwm=50, pump_full=False, fan_full=False)
 
 
 def check_timing(values):
     if not isinstance(values, dict):
         raise ValueError("CWC timing")
     out = {**CWC_TIMING, **values}
-    if out.keys() != CWC_TIMING.keys() or type(out["periodic"]) is not bool:
+    if out.keys() != CWC_TIMING.keys() or any(type(out[k]) is not bool for k in ("periodic", "pump_full", "fan_full")):
         raise ValueError("CWC timing")
     for key, low, high in (("min_on", 0, 1800), ("min_off", 0, 1800),
                            ("fan_min_on", 0, 1800), ("fan_min_off", 0, 1800),
@@ -202,7 +202,22 @@ def check_set(s, where="curve", running=None):
             raise ValueError(f"{where}: the pump can be off only below its first running step")
         out_p.append([t, v])
         last_t, last_v = t, v
-    return {"fan": out_f, "pump": drop_off(out_p, where)}
+    checked = {"fan": out_f, "pump": drop_off(out_p, where)}
+    if "pump_pwm" in s:
+        points = s["pump_pwm"]
+        if not isinstance(points, list) or not 2 <= len(points) <= MAX_FAN_POINTS:
+            raise ValueError(f"{where}: pump PWM needs 2..{MAX_FAN_POINTS} points")
+        previous_temp, previous_duty = -1, 0
+        checked["pump_pwm"] = []
+        for point in points:
+            if not isinstance(point, (list, tuple)) or len(point) != 2 or any(type(v) is not int for v in point):
+                raise ValueError(f"{where}: pump PWM expects integer temperature and duty")
+            temp, duty = point
+            if not previous_temp < temp <= 100 or not previous_duty <= duty <= 100:
+                raise ValueError(f"{where}: pump PWM requires rising temperatures and nondecreasing duty 0..100%")
+            checked["pump_pwm"].append([temp, duty])
+            previous_temp, previous_duty = temp, duty
+    return checked
 
 
 def drop_off(pump, where="curve"):
