@@ -80,6 +80,7 @@ PUMP_IDLE = {"enabled": False, "off_below": 50, "off_after": 60, "on_above": 55,
 
 
 CWC_TIMING = dict(min_on=180, min_off=180, fan_min_on=180, fan_min_off=180,
+                  pump_on_delay=30, pump_off_delay=30, fan_on_delay=30, fan_off_delay=30,
                   periodic=False, interval=60, duration=1, pwm=50, pump_full=False, fan_full=False)
 
 
@@ -91,6 +92,8 @@ def check_timing(values):
         raise ValueError("CWC timing")
     for key, low, high in (("min_on", 0, 1800), ("min_off", 0, 1800),
                            ("fan_min_on", 0, 1800), ("fan_min_off", 0, 1800),
+                           ("pump_on_delay", 0, 300), ("pump_off_delay", 0, 300),
+                           ("fan_on_delay", 0, 300), ("fan_off_delay", 0, 300),
                            ("interval", 2, 60), ("duration", 1, 59), ("pwm", 1, 100)):
         if type(out[key]) is not int or not low <= out[key] <= high:
             raise ValueError(f"{key}: {low}..{high}")

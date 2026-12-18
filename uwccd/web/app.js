@@ -1516,11 +1516,11 @@ document.addEventListener("click", () => $$(".has-tip.open").forEach(x => { x.cl
 function renderInfo() {
   { const dl = $("#info-detect-line"); if (dl) dl.textContent = detectLine(S.detect); }
   if (S.settings) $("#rep-debug").checked = !!S.settings.debug;
-  const i = S.info, p = S.platform;
+  const i = S.info || {}, p = S.platform;
   const dl = (el, rows) => { el.innerHTML = ""; for (const [k, v] of rows) el.append(h("dt", {}, k), h("dd", {}, v ?? "—")); };
   const lc = S.liquid || {};
   dl($("#info-dev"), [[t("Manufacturer"), i.vendor], [t("Model"), i.product], [t("Board"), i.board], ["BIOS", i.bios ? `${i.bios}${i.bios_date ? ` (${i.bios_date})` : ""}` : null], ["EC", i.ec],
-    [t("Processor"), i.cpu], [t("Memory"), `${(i.memory.total_mb / 1024).toFixed(1)} ${t("GB")}`], [t(p.os === "windows" ? "Operating system" : "Linux kernel"), i.kernel]]);
+    [t("Processor"), i.cpu], [t("Memory"), i.memory?.total_mb != null ? `${(i.memory.total_mb / 1024).toFixed(1)} ${t("GB")}` : null], [t(p.os === "windows" ? "Operating system" : "Linux kernel"), i.kernel]]);
   dl($("#info-svc"), [[t("Project (Project ID)"), `${p.display_name || p.project_name} (0x${p.project_id.toString(16).toUpperCase()})`], [t("Support"), t({ tested: "tested", known: "known platform", experimental: "experimental" }[p.support] || "—")], [t("EC access"), p.ec_backend],
     [t("Hotkeys"), p.hotkeys ? (p.os === "windows" ? "WMI (AcpiTest_EventULong)" : t("uwcc kernel module")) : t("EC polling (no module)")], ["NVRAM (UniWillVariable)", p.nvram ? t("available") : t("unavailable")],
     [tipLabel("RamFan 1.5", t("Fan control of the EC firmware (name from the original Uniwill service): fan curves in the EC memory, Custom mode, power limits. Without it the program does not control the fans.")), p.ramfan15 ? t("yes") : t("no")], [t("Turbo mode"), p.turbo_support ? t("supported") : t("no")], [t("NVIDIA graphics"), p.nv_gpu ? t("yes") : t("no")],
@@ -1528,7 +1528,7 @@ function renderInfo() {
     [t("Liquid cooling (EC)"), lc.ec_support ? (lc.ec_table ? t("supported, EC targets") : t("supported")) : t("not declared")],
     ...(S.afterburner && S.afterburner.available ? [["MSI Afterburner", abLine(S.afterburner)]] : [])]);
   const d = $("#info-disks"); d.innerHTML = "";
-  for (const x of i.disks.devices) d.append(h("div", { class: "row between", style: "padding:6px 0;border-bottom:1px solid var(--line)" },
+  for (const x of i.disks?.devices || []) d.append(h("div", { class: "row between", style: "padding:6px 0;border-bottom:1px solid var(--line)" },
     h("span", {}, `${x.name} · ${x.model || ""}`), h("span", { class: "muted" }, `${x.size_gb} ${t("GB")}${x.temp != null ? ` · ${x.temp}°C` : ""}${x.rotational ? " · HDD" : " · SSD"}`)));
   const caps = $("#info-caps");
   if (caps) {       // capability registry (1.8.0.0): one source for "what does this laptop have"
@@ -1911,6 +1911,8 @@ function renderCwcTimers(L, manual) {
   const preview = !manual && lcPick && L.profiles.find(p => p.id === lcPick)?.behaviour;
   const cfg = { ...(preview || L.config).cwc_timing };
   const save = () => lcBehPost({ cwc_timing: cfg });
+  const startDelay = tr("Wait before switching on", "Задержка включения", "开启延迟");
+  const stopDelay = tr("Wait before switching off", "Задержка выключения", "关闭延迟");
   const field = (label, key, min, max, unit) => h("label", { class: "calm-row" }, label,
     h("span", { class: "row" }, h("input", { type: "number", class: "num", min, max, value: cfg[key], disabled: !!preview,
       onchange: e => {
@@ -1921,6 +1923,8 @@ function renderCwcTimers(L, manual) {
         save();
       } }), unit));
   box.replaceChildren(h("h4", {}, tr("Pump / Relay", "Помпа / Реле", "水泵 / 继电器")),
+    field(startDelay, "pump_on_delay", 0, 300, t("s")),
+    field(stopDelay, "pump_off_delay", 0, 300, t("s")),
     field(tr("Minimum running time", "Минимальное время работы", "最短运行时间"), "min_on", 0, 1800, t("s")),
     field(tr("Minimum off time", "Минимальное время простоя", "最短停机时间"), "min_off", 0, 1800, t("s")),
     h("h4", {}, tr("Cooler fan", "Вентилятор радиатора", "散热器风扇")),
@@ -1935,6 +1939,8 @@ function renderCwcTimers(L, manual) {
       manual ? null : h("button", { class: "btn small", type: "button",
         onclick: () => $("#lc-curves-card").scrollIntoView({ block: "start" }) },
         tr("Edit curve", "Настроить кривую", "编辑曲线"))),
+    field(startDelay, "fan_on_delay", 0, 300, t("s")),
+    field(stopDelay, "fan_off_delay", 0, 300, t("s")),
     field(tr("Minimum running time", "Минимальное время работы", "最短运行时间"), "fan_min_on", 0, 1800, t("s")),
     field(tr("Minimum off time", "Минимальное время простоя", "最短停机时间"), "fan_min_off", 0, 1800, t("s")),
     h("h4", {}, tr("Enclosure fan", "Обдув электроники", "机箱风扇")),
@@ -1942,7 +1948,8 @@ function renderCwcTimers(L, manual) {
       "Cools the power supply electronics and ESP32. Use the manual switch or schedule short runs independently of the radiator curve.",
       "Охлаждает силовую электронику блока питания и ESP32. Включается вручную или на короткое время по расписанию независимо от кривой радиатора.",
       "为电源功率器件和 ESP32 散热。可手动开启或定时短暂运行，与散热器曲线无关。")),
-    h("label", { class: "chk" }, h("input", { type: "checkbox", checked: cfg.periodic, disabled: !!preview || !state.case.available,
+    h("label", { class: "chk" }, h("input", { type: "checkbox", checked: cfg.periodic,
+      disabled: !!preview || !state.case.available || state.enclosureSensor?.mode === 1,
       onchange: e => { cfg.periodic = e.target.checked; e.target.blur(); save(); } }),
       tr("Periodic ventilation", "Периодический обдув", "定时通风")),
     field(tr("Start every", "Запускать каждые", "启动间隔"), "interval", 2, 60, t("min")),
@@ -2002,20 +2009,37 @@ function renderCwc(L) {
   }
   for (const [name, title] of [["radiator", t("Cooler fan")], ["case", cwcText("Enclosure fan", "Обдув электроники", "机箱风扇")]]) {
     const f = state[name];
+    const sensor = name === "case" ? state.enclosureSensor : null;
+    const combined = sensor?.mode === 2;
+    const request = combined ? state.caseRequest : f;
+    const requestedOn = !!request?.on;
     const maximum = f.maximum ?? 100;
     const span = maximum - f.minimum;
     const range = state.rangesPending ? cwcText("Reading PWM limits…", "Чтение пределов ШИМ…", "正在读取 PWM 范围…")
       : span === 0 ? cwcText("Fixed PWM", "Фиксированный ШИМ", "固定 PWM") + " " + maximum + "%"
       : cwcText("Range", "Диапазон", "范围") + " " + f.minimum + "–" + maximum + "%";
-    const duty = Math.min(maximum, Math.max(f.minimum, f.target ?? f.minimum));
+    const duty = Math.min(maximum, Math.max(f.minimum, request?.target ?? f.minimum));
     const relative = pwm => span ? Math.round((pwm - f.minimum) * 100 / span) : 0;
-    const output = h("output", {}, duty + "%");
-    const locked = state.timing?.hot || (name === "case" && state.timing?.ventLeft != null);
-    const slider = h("input", { type: "range", min: f.minimum, max: maximum, value: duty, disabled: locked || !f.available || !f.on || span === 0 || state.rangesPending,
+    const output = h("output", {}, combined && !request ? "—" : duty + "%");
+    const locked = state.timing?.hot || sensor?.mode === 1 || (name === "case" && state.timing?.ventLeft != null);
+    if (sensor) {
+      const modes = [cwcText("Standard", "Стандартный", "标准"), cwcText("Sensor", "По датчику", "传感器"),
+        cwcText("Combined", "Комбинированный", "组合")];
+      const temperature = sensor.temperature == null ? cwcText("Unavailable", "Недоступна", "不可用") : sensor.temperature + " °C";
+      panel.append(h("div", { class: "row wrap" },
+        h("span", { class: "muted" }, cwcText("Enclosure temperature", "Температура электроники", "机箱温度") +
+          " · " + temperature + " · " + modes[sensor.mode] + " · " + sensor.start + "–" + sensor.full + " °C"),
+        state.ip && [1, 2].includes(state.ipSource) ? h("a", { class: "btn ghost sm",
+          href: "http://" + state.ip + "/", target: "_blank", rel: "noopener noreferrer" },
+        cwcText("Enclosure settings on ESP32", "Настройки обдува на ESP32", "ESP32 机箱设置")) : null));
+    }
+    const slider = h("input", { type: "range", min: f.minimum, max: maximum, value: duty, disabled: locked || !f.available || !requestedOn || span === 0 || state.rangesPending,
       oninput: e => { output.textContent = e.target.value + "%"; },
       onchange: e => { send(name, relative(+e.target.value), { on: true }); e.target.blur(); } });
     panel.append(h("div", { class: "row wrap" },
-      toggle(title, f.on, e => send(name, relative(duty), { on: e.target.checked }), locked || (!f.available || state.rangesPending) && !f.on),
+      toggle(combined ? cwcText("Manual enclosure request", "Ручной обдув электроники", "手动机箱风扇请求") : title,
+        sensor?.mode === 1 ? f.on : requestedOn, e => send(name, relative(duty), { on: e.target.checked }),
+        locked || (!f.available || state.rangesPending) && !requestedOn),
       name === "case" ? null : toggle(t("Automatic"), f.auto, e => send(name, relative(duty), { on: f.on, auto: e.target.checked }), locked || !f.available || state.rangesPending),
       name === "radiator" ? toggle(cwcText(
         "100% when on in Automatic (limited by ESP32 maximum)",
@@ -2846,7 +2870,9 @@ const HIST = {
   clock: { name: "Clocks", unit: "MHz", max: 0, lines: [["cm", "CPU", "var(--cpu)"], ["gm", "GPU", "var(--gpu)"]],
     nodata: "no data" },
   fans: { name: "Fans", unit: "rpm", max: 0, lines: [["cf", "CPU", "var(--cpu)"], ["gf", "GPU", "var(--gpu)"], ["fr", "Flydigi BS", "var(--ram)"]] },
-  cooler: { name: "Cooler", unit: "%", max: 100, lines: [["lf", "Cooler fan", "var(--acc)"], ["lpx", "Pump (V × 8)", "var(--warn)"]] },
+  cooler: { name: "Cooler", unit: "%", max: 100, lines: [["lf", "Cooler fan", "var(--acc)"],
+    ["lpp", "Pump PWM", "var(--warn)"], ["lpr", "Pump relay (0/100%)", "var(--warn)"],
+    ["lpx", "Pump (V × 8)", "var(--warn)"]] },
 };
 const HIST_RANGES = [[60, "1 min"], [300, "5 min"], [900, "15 min"], [3600, "1 hour"], [86400, "24 hours"]];
 let histKey = "temp", histData = [], histT = 0, histNow = Date.now() / 1000, histPin = null, histBase = "", histMax = 1;
@@ -2977,7 +3003,10 @@ function drawHistory() {
   }
   $("#hist-stats").textContent = notes.join("  |  ");
   const lg = $("#hist-legend"); lg.innerHTML = "";
-  for (const [, n, color] of d.lines) lg.append(h("span", { class: "lg", style: `--c:${color}` }, t(n)));
+  for (const [k, n, color] of d.lines) {
+    if (histKey === "cooler" && k !== "lf" && !inView.some(p => p[k] != null)) continue;
+    lg.append(h("span", { class: "lg", style: `--c:${color}` }, t(n)));
+  }
   for (const [k, n, color] of marks) if (inView.some(p => p[k] != null)) lg.append(h("span", { class: "lg dash", style: `--c:${color}` }, t(n)));
   renderHistDetail();
 }
@@ -3022,7 +3051,8 @@ function renderHistDetail() {
       [t("Power limits"), [p.pl1, p.pl2, p.pl4].some(x => x != null) ? [p.pl1, p.pl2, p.pl4].map(x => x ?? "—").join(" / ") + " " + t("W") : null]]],
     [t("GPU"), [[t("Temperature"), f(p.gt, "°C", p.gt_mx)], [t("Load"), f(p.gl, "%")], [t("Clock"), f(p.gm, "MHz")], [t("Power draw"), f(p.gp, "W", p.gp_mx)], [t("GPU power limit"), f(p.gpl, "W")]]],
     [t("Total power"), [[t("CPU + GPU"), f(p.tp, "W", p.tp_mx)], [t("From battery"), f(p.bp, "W")]]],
-    [t("Fans"), [[t("CPU"), f(p.cf, "rpm")], [t("GPU"), f(p.gf, "rpm")], [t("Cooler fan"), f(p.lf, "%")], [t("Pump"), f(p.lp, "V")]]],
+    [t("Fans"), [[t("CPU"), f(p.cf, "rpm")], [t("GPU"), f(p.gf, "rpm")], [t("Cooler fan"), f(p.lf, "%")],
+      [t("Pump"), p.lpp != null ? f(p.lpp, "%") : p.lpr != null ? f(p.lpr, "%") : f(p.lp, "V")]]],
   ];
   box.innerHTML = "";
   box.append(h("div", { class: "row between wrap" },
@@ -4306,6 +4336,10 @@ function renderMonOff(level) {
   const el = $("#mon-off"); if (!el) return;
   el.classList.toggle("hidden", level === "full");
   $("#page-monitor").classList.toggle("mon-off", level !== "full");
+  if (level === "pending") {
+    el.textContent = t("Waiting for sensor data");
+    return;
+  }
   if (level !== "full") el.replaceChildren(h("b", {}, t("Monitoring is off")), " ",
     t(level === "off" ? "All monitoring is switched off in EC Manager." : "Monitoring is switched off for this EC path in EC Manager: only the temperatures for the liquid cooler and the alerts are read, every 20 s."),
     " ", h("a", { href: "#", onclick: e => { e.preventDefault(); $(`#nav a[data-page="driver"]`)?.click(); } }, t("Open EC Manager")));

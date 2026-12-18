@@ -151,12 +151,17 @@ def acl_users_read(path):
 
 # stop the service (kill it if it hangs), start it again — used by the tray (UAC) and by the service itself (SYSTEM)
 RESTART_PS = (
-    "$n='uwccd'; $s=Get-Service $n -ErrorAction SilentlyContinue; if (-not $s) { exit 2 }; "
-    "if ($s.Status -ne 'Stopped') { & sc.exe stop $n | Out-Null; "
-    "for ($i=0; $i -lt 15 -and (Get-Service $n).Status -ne 'Stopped'; $i++) { Start-Sleep 1 }; "
-    "if ((Get-Service $n).Status -ne 'Stopped') { $p = ((& sc.exe queryex $n | Select-String 'PID') -split ':')[-1].Trim(); "
-    "if ($p -and $p -ne '0') { Stop-Process -Id ([int]$p) -Force }; Start-Sleep 2 } }; "
-    "Start-Service $n")
+    "$ErrorActionPreference='Stop'; $n='uwccd'; $s=Get-Service -Name $n; "
+    "if ($s.Status -ne 'Stopped') { "
+    "$status = & sc.exe queryex $n | Out-String; "
+    r"if ($status -notmatch 'PID\s*:\s*([1-9]\d*)') { throw 'Cannot identify the running OUCC process' }; "
+    "$old = [System.Diagnostics.Process]::GetProcessById([int]$Matches[1]); "
+    "if ($old.ProcessName -ne 'uwccd') { throw 'Unexpected OUCC service process' }; "
+    "& sc.exe stop $n | Out-Null; "
+    "if (-not $old.WaitForExit(36000)) { "
+    "try { $old.Kill() } catch { if (-not $old.HasExited) { throw } }; "
+    "if (-not $old.WaitForExit(5000)) { throw 'The old OUCC process is still running' } }; "
+    "}; Start-Service -Name $n")
 
 
 def restart_self():

@@ -369,7 +369,7 @@ class Tray:
             for _ in range(45):
                 time.sleep(1)
                 try:
-                    self.api.call("state", timeout=3)
+                    self.api.call("state", timeout=8)
                     self.icon.notify(" ", self.T("svc_restarted"))
                     self.refresh()
                     return

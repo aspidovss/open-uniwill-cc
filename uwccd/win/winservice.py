@@ -20,6 +20,7 @@ SERVICE_NAME = "uwccd"
 DISPLAY_NAME = "OUCC service"               # "UWCC Control Center service" before 1.8.2.6
 DESCRIPTION = ("Performance modes, fan curves, keyboard lighting, battery protection and the Bluetooth liquid cooler "
                "for Uniwill/Tongfang laptops (open re-implementation of GCUService).")
+STOP_TIMEOUT_S = 35
 
 
 def setup_logging():
@@ -44,9 +45,13 @@ class UwccService(win32serviceutil.ServiceFramework):
         self.done = threading.Event()
 
     def SvcStop(self):
-        self.ReportServiceStatus(win32service.SERVICE_STOP_PENDING)
-        self.done.set()
-        win32event.SetEvent(self.stop_event)
+        if not self.done.is_set():
+            self.done.set()
+            deadline = threading.Timer(STOP_TIMEOUT_S, os._exit, args=(3,))
+            deadline.daemon = True
+            deadline.start()
+            self.ReportServiceStatus(win32service.SERVICE_STOP_PENDING, waitHint=STOP_TIMEOUT_S * 1000)
+            win32event.SetEvent(self.stop_event)
 
     def SvcShutdown(self):
         self.SvcStop()
@@ -65,11 +70,17 @@ class UwccService(win32serviceutil.ServiceFramework):
             log.exception("start failed")
             servicemanager.LogErrorMsg(f"{SERVICE_NAME} failed to start: {e}")
             return
-        self.ReportServiceStatus(win32service.SERVICE_RUNNING)
+        if not self.done.is_set():
+            self.ReportServiceStatus(win32service.SERVICE_RUNNING)
         win32event.WaitForSingleObject(self.stop_event, win32event.INFINITE)
         log.info("stopping")
         try:
             httpd.shutdown()
+        except Exception:  # noqa: BLE001
+            log.exception("HTTP shutdown")
+        finally:
+            httpd.server_close()
+        try:
             svc.stop()
         except Exception:  # noqa: BLE001
             log.exception("stop")
@@ -81,9 +92,16 @@ def main():
         from ..__main__ import main as console_main
         sys.exit(console_main())
     if len(sys.argv) == 1:
+        # Keep ownership until process exit, even if SCM has already reported STOPPED.
+        instance = win32event.CreateMutex(None, False, r"Global\OUCC-uwccd-service")
+        result = win32event.WaitForSingleObject(instance, 0)
+        if result not in (0, 0x80):  # WAIT_OBJECT_0 / WAIT_ABANDONED
+            sys.exit(3)
         servicemanager.Initialize()
         servicemanager.PrepareToHostSingle(UwccService)
         servicemanager.StartServiceCtrlDispatcher()
+        # Python's executor shutdown can otherwise keep the old process alive indefinitely.
+        os._exit(0)
     else:
         win32serviceutil.HandleCommandLine(UwccService)
 

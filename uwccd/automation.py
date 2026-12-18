@@ -77,6 +77,13 @@ class Sampler(threading.Thread):
                 self._sample()
             return self.latest
 
+    def cached_snapshot(self):
+        """Serve the last published sample without waiting for a sensor call or the sampler lock."""
+        latest = self.latest
+        if latest is not None:
+            return latest
+        return {"t": time.time(), "monitoring": "pending"}
+
     def level(self):
         try:
             return self.svc.monitor_level()
@@ -282,6 +289,10 @@ class Sampler(threading.Thread):
     def _point(self, m):
         g = m.get("gpu") or {}
         lc = self.svc.liquid.status() if self.svc.liquid.available else {}
+        cwc = lc.get("cwc") if lc.get("connected") else None
+        drive = (cwc or {}).get("pumpDrive") or {}
+        pwm_pump = drive.get("mode") in ("mosfet", "relay_mosfet")
+        relay = (cwc or {}).get("pump")
         pl1, pl2, pl4 = self._limits()
         cp, gp = m["cpu"].get("power_w"), g.get("power_w")
         bat = m.get("battery") or {}
@@ -294,6 +305,8 @@ class Sampler(threading.Thread):
                 "cm": m["cpu"].get("mhz"), "gm": g.get("core_mhz"),
                 "lf": lc.get("fan") if lc.get("connected") else None,
                 "lp": lc.get("pump") if lc.get("connected") else None,
+                "lpp": drive.get("applied") if pwm_pump and drive.get("ready") else None,
+                "lpr": int(relay) * 100 if cwc and not pwm_pump and isinstance(relay, bool) else None,
                 "fr": self._fd_rpm(),
                 "mu": (m.get("memory") or {}).get("usage")}        # 1.9.2.1: RAM used, %
 
@@ -356,6 +369,7 @@ EXPORT_COLUMNS = [("t", "time"), ("ct", "cpu_temp_c"), ("gt", "gpu_temp_c"), ("c
                   ("bp", "battery_discharge_w"), ("pl1", "cpu_pl1_w"), ("pl2", "cpu_pl2_w"), ("pl4", "cpu_pl4_w"),
                   ("gpl", "gpu_power_limit_w"), ("cm", "cpu_clock_mhz"), ("gm", "gpu_clock_mhz"), ("cf", "cpu_fan_rpm"),
                   ("gf", "gpu_fan_rpm"), ("lf", "cooler_fan_pct"), ("lp", "cooler_pump_v"),
+                  ("lpp", "cooler_pump_pwm_pct"), ("lpr", "cooler_pump_relay_pct"),
                   ("fr", "flydigi_fan_rpm"), ("mu", "ram_used_pct")]
 
 

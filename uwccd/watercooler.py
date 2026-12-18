@@ -465,10 +465,12 @@ class LiquidCooler:
             await session.control(dict(channel=name, value=value, on=on), automatic=True, override=True)
 
         if session.hot:
+            session.pending_switches.clear()
             if session.before_heat is None:
                 session.before_heat = copy.deepcopy(state)
             if vent is False:
                 session.before_heat["case"]["on"] = False
+                session.before_heat.pop("caseRequest", None)
             await force("pump", True)
             await force("pump_pwm", 100)
             session.timers(self._now(), cfg)
@@ -487,7 +489,10 @@ class LiquidCooler:
                 await force("pump", old["pump"])
             for name in session.channels:
                 if state[name]["available"] and not state[name]["auto"] and not (name == "case" and vent is not None):
-                    prior = old[name]
+                    if name == "case" and session.enclosure_mode == 2:
+                        prior = old.get("caseRequest") or {"on": False, "target": 0}
+                    else:
+                        prior = old[name]
                     await force(name, max(state[name]["minimum"], prior["target"]), prior["on"])
             session.before_heat = None
             self._settled = self._pending = None
@@ -504,28 +509,36 @@ class LiquidCooler:
             session.before_full = None
         if vent is not None and state["case"]["available"]:
             await force("case", max(cfg["pwm"], state["case"]["minimum"]), vent)
+        if not state["pumpAuto"]:
+            session.pending_switches.pop("pump", None)
+        if not state["radiator"]["auto"]:
+            session.pending_switches.pop("fan", None)
         if not (state["pumpAuto"] or state["radiator"]["auto"]):
             self._sample_temp()
             return
         self._cwc_duty = None
+        self._cwc_fan_demand = None
         fan, pump = self.target(state.get("controlMode", "auto"))
         self.cur = (fan, self.cur[1])
         if state["pumpAuto"]:
-            if self._cwc_duty is not None and not full and (state["pump"] if left else pump):
+            pump_on = session.delayed_switch("pump", state["pump"], bool(pump), now, cfg)
+            if left:
+                pump_on = state["pump"]
+            if self._cwc_duty is not None and not full and pump_on:
                 duty = max(drive["minimum"], self._cwc_duty)
                 await session.control(dict(channel="pump_pwm", value=duty), automatic=True)
-            if not left:
-                await session.control(dict(channel="pump", value=bool(pump)), True)
+            if pump_on != state["pump"]:
+                await session.control(dict(channel="pump", value=pump_on), True)
                 session.timers(self._now(), cfg)
         if state["radiator"]["auto"]:
             radiator = state["radiator"]
+            minimum = radiator["minimum"]
+            demand = self._cwc_fan_demand if self._cwc_fan_demand is not None else fan
+            fan_on = session.delayed_switch("fan", radiator["on"], demand >= minimum, now, cfg)
             if session.radiator_hold(self._now(), cfg):
-                if not radiator["on"]:
-                    return
-                fan = max(fan, radiator["minimum"])
-            if cfg.get("fan_full") and fan >= radiator["minimum"]:
-                fan = radiator["maximum"]
-            await session.control(dict(channel="radiator", value=fan, on=True), True)
+                fan_on = radiator["on"]
+            duty = radiator["maximum"] if cfg.get("fan_full") else max(fan, minimum)
+            await session.control(dict(channel="radiator", value=duty, on=fan_on), True)
             session.radiator_hold(self._now(), cfg)
 
     def cwc_snapshot(self):
@@ -1007,6 +1020,12 @@ class LiquidCooler:
                 if key != self.curve_key:         # another curve set (laptop mode changed): no waiting
                     self._settled, self._pending, self.curve_key = None, None, key
                 fan, pump = self._curve_target(cs, avg)
+                if self.cwc and avg is not None and any(
+                    self.cfg["cwc_timing"].get(k) for k in ("fan_on_delay", "fan_off_delay")
+                ):
+                    self._cwc_fan_demand = LCV.fan_at(cs, avg)
+                    if c["boost_fan"]:
+                        self._cwc_fan_demand = max(self._cwc_fan_demand, BOOST_FAN)
                 if not self.cwc:
                     pump = self._curve_min_run(pump)
             if (self.cwc and self.cwc.pump_pwm_available and m in ("auto", "laptop")

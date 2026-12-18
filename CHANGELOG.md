@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.9.5.0
+
+- **Windows:** The interface remains responsive when WMI stalls, including after system memory exhaustion. The service restart waits for the previous OUCC process to exit and prevents duplicate service instances.
+- **Liquid cooling:** Added Bluetooth support for [CWC1.0](https://github.com/aspidovss/esp32-custom-water-cooling), a custom ESP32 liquid cooling controller. Supports pump and fan control, temperature curves, pump history, and enclosure temperature and fan mode telemetry from Standard 1.9.0.
+
+## 1.9.4.13
+
+- Cooler history records ESP32 pump PWM or relay state.
+- CWC1.0 pump and radiator fan each have independent switch-on and switch-off delays. Each delay defaults to 30 seconds.
+
 ## 1.9.4.12
 
 - Fixed Turbo profile validation when enabling Dynamic Boost. On systems with a fixed base TGP, saved profiles now keep the base TGP and the boost allowance in separate fields.

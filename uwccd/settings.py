@@ -228,7 +228,7 @@ class SettingsManager:
         except OSError:
             return None
 
-    def status(self):
+    def status(self, *, include_webcam=True):
         return {
             "winkey_lock": self.winkey_locked(),
             "fn_lock": self.fn_locked(),
@@ -242,6 +242,14 @@ class SettingsManager:
             "lightbar_on": self.lightbar_on(),
             "wifi": self.rfkill_state("wifi"),
             "bluetooth": self.rfkill_state("bluetooth"),
+            "mem_oc_support": self.mem_oc_support, "mem_oc": self.mem_oc(), "mem_oc_pending": self.mem_oc_pending(),
+            "webcam": self.webcam() if include_webcam else None,
+            **self.preferences(),
+        }
+
+    def preferences(self):
+        """Stored settings remain available without querying hardware."""
+        return {
             "kb_timeout": self.st.get("kb_timeout", 0),
             "osd": self.st.get("osd", True),
             "debug": bool(self.st.get("debug", False)),
@@ -255,12 +263,10 @@ class SettingsManager:
             "flydigi_automation": bool(self.st.get("flydigi_automation", True)),
             "flydigi_intro_seen": bool(self.st.get("flydigi_intro_seen", False)),   # the page's first-visit note
             "eula_accepted": int(self.st.get("eula_accepted", 0) or 0), "eula_version": EULA_VERSION,
-            "mem_oc_support": self.mem_oc_support, "mem_oc": self.mem_oc(), "mem_oc_pending": self.mem_oc_pending(),
             "lang": self.st.get("lang", "en"),
             # 1.9.0.0: the window asks for the language once; an installation that already ran counts as chosen
             "lang_chosen": bool(self.st.get("lang_chosen") or self.st.get("lang") or self.st.get("eula_accepted")),
             "fan_manager": self.st.get("fan_manager", "auto"),
-            "webcam": self.webcam(),
         }
 
 

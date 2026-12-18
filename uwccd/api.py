@@ -12,6 +12,7 @@ import os
 import queue
 import re
 import secrets
+import socket
 import subprocess
 import time
 import sys
@@ -331,7 +332,7 @@ class Handler(BaseHTTPRequestHandler):
                 lang = i18n.load(u.path.rsplit("/", 1)[1])
                 return self._json(200 if lang else 404, lang or {"error": "no such language"})
             if u.path == "/api/monitor":
-                return self._json(200, s.sampler.snapshot())
+                return self._json(200, s.sampler.cached_snapshot())
             if u.path == "/api/history":
                 return self._json(200, s.sampler.points(self._range(u)))
             if u.path == "/api/lighting/devices":
@@ -1084,7 +1085,7 @@ class Handler(BaseHTTPRequestHandler):
                 try:
                     msg = q.get(timeout=1.5)
                 except queue.Empty:
-                    sample = dict(s.sampler.snapshot())
+                    sample = dict(s.sampler.cached_snapshot())
                     engine = s.keyboard.engine()
                     sample["keyboard_fx"] = engine.info() if engine else None
                     sample["flydigi"] = s.flydigi.brief() if s.modules.enabled("flydigi") else None   # 1.8.2.8
@@ -1141,11 +1142,17 @@ class QuietServer(ThreadingHTTPServer):
 
 
 class UIServer(ThreadingHTTPServer):
+    def server_bind(self):
+        if sys.platform == "win32":
+            self.allow_reuse_address = False
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
     def shutdown(self):
+        super().shutdown()
         ext = getattr(Handler.svc, "extapi", None)
         if ext:
             ext.stop()
-        super().shutdown()
 
 
 def serve(svc, port=47321, token=None):

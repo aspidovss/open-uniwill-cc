@@ -31,7 +31,8 @@ class CwcTimers(unittest.IsolatedAsyncioTestCase):
 
         session.request = reply
         self.lc = lc = LiquidCooler.__new__(LiquidCooler)
-        lc.cfg = {"cwc_timing": dict(lc_curves.CWC_TIMING)}
+        lc.cfg = {"cwc_timing": dict(lc_curves.CWC_TIMING, pump_on_delay=0, pump_off_delay=0,
+                                     fan_on_delay=0, fan_off_delay=0)}
         lc._temps = []
         lc.cur = (0, 0)
         lc._sample_temp = lambda: None
@@ -42,6 +43,39 @@ class CwcTimers(unittest.IsolatedAsyncioTestCase):
         self.lc._now = lambda: now
         self.session.check_heat(now, temp)
         await self.lc._cwc_tick(self.session)
+
+    async def test_independent_switch_delays_and_cancellation(self):
+        cfg = self.lc.cfg["cwc_timing"]
+        cfg.update(min_on=0, min_off=0, fan_min_on=0, fan_min_off=0,
+                   pump_on_delay=4, pump_off_delay=6, fan_on_delay=2, fan_off_delay=3)
+        demand = 60
+        self.lc.target = lambda mode: (demand, self.want)
+        await self.tick(0)
+        await self.tick(2)
+        self.assertTrue(self.s["radiator"]["on"])
+        self.assertFalse(self.s["pump"])
+
+        await self.tick(4)
+        self.assertTrue(self.s["pump"])
+        demand = self.want = 0
+        await self.tick(5)
+        demand, self.want = 60, 7
+        await self.tick(7)
+        demand = self.want = 0
+        await self.tick(8)
+        await self.tick(10)
+        self.assertTrue(self.s["radiator"]["on"])
+        await self.tick(11)
+        self.assertFalse(self.s["radiator"]["on"])
+        self.assertTrue(self.s["pump"])
+        await self.tick(14)
+        self.assertFalse(self.s["pump"])
+
+    def test_default_switch_delays_for_old_profiles(self):
+        cfg = lc_curves.check_timing({"fan_on_delay": 0})
+        self.assertEqual(cfg["fan_on_delay"], 0)
+        for key in ("fan_off_delay", "pump_on_delay", "pump_off_delay"):
+            self.assertEqual(cfg[key], 30)
 
     async def test_pump_limits_and_heat(self):
         await self.tick(0)

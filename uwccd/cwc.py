@@ -107,6 +107,8 @@ class Session:
         self.vent_start = self.before_heat = None
         self.fan_since = self.last_fan = None
         self.before_full = None
+        self.pending_switches = {}
+        self.enclosure_pending = False
 
         self.state = dict(pumpAuto=False, pump=None, pumpDrive=None, mask=0, busy=False,
                           flow=None, flowUnmeasured=None, flowSimulation=None)
@@ -215,6 +217,18 @@ class Session:
             self.state["pumpDrive"] = dict(mode=mode,
                                            ready=bool(flags & 4), minimum=minimum, maximum=maximum,
                                            target=target, applied=applied)
+        elif cmd == 0x4E:
+            flags, lo, hi, start, full = data[2:7]
+            mode = (flags >> 1) & 3
+            if mode == 3:
+                return
+            raw = lo | hi << 8
+            old = self.state.get("enclosureSensor") or {}
+            if old.get("mode") != mode:
+                self.state.pop("caseRequest", None)
+            self.state["enclosureSensor"] = dict(mode=mode, temperature=raw / 10 if flags & 1 and raw != 0xffff else None,
+                                                 start=start, full=full)
+            self.enclosure_pending = False
         elif cmd == 0x43:
             flags = data[2]
             self._pump_state(bool(flags & 2))
@@ -224,7 +238,8 @@ class Session:
                 if channel is None:
                     continue
                 on, target = bool(flags & bit), data[index]
-                if (on, target) != (channel.get("on"), channel.get("target")):
+                sensor_mode = name == "case" and self.enclosure_mode != 0
+                if not sensor_mode and (on, target) != (channel.get("on"), channel.get("target")):
                     if (on, target) != channel.get("expected"):
                         channel["auto"] = False
                 channel.update(on=on, target=target, applied=data[index+1])
@@ -283,6 +298,8 @@ class Session:
             return
         if info[2] == 1:
             self.state.update(firmware=".".join(map(str, info[3:6])), capabilities=info[6])
+            if tuple(info[3:6]) >= (1, 9, 0):
+                await self.read_enclosure()
             if info[6] & 0x40:
                 try:
                     await self.request(packet(0x4B))
@@ -389,6 +406,17 @@ class Session:
         self.state["timing"]["fanLeft"] = round(left)
         return left
 
+    @property
+    def enclosure_mode(self):
+        return (self.state.get("enclosureSensor") or {}).get("mode", 0)
+
+    async def read_enclosure(self):
+        self.enclosure_pending = True
+        try:
+            await self.request(packet(0x4E))
+        except asyncio.TimeoutError:
+            pass
+
     def timers(self, now, cfg):
         s = self.state
         if s["pump"] != self.last_pump:
@@ -399,11 +427,12 @@ class Session:
         left = max(0, limit - (now - self.pump_since)) if self.pump_since is not None else 0
         timing = s["timing"] = dict(hot=self.hot, pumpLeft=round(left), ventLeft=None, running=False)
         self.radiator_hold(now, cfg)
-        enabled = cfg["periodic"] and s["case"]["available"] and (s["pumpAuto"] or s["radiator"]["auto"])
+        enabled = (cfg["periodic"] and s["case"]["available"] and self.enclosure_mode != 1
+                   and (s["pumpAuto"] or s["radiator"]["auto"]))
         if not enabled:
             stop = self.vent_start is not None
             self.vent_start = None
-            return left, False if stop else None
+            return left, False if stop and self.enclosure_mode != 1 else None
         if self.vent_start is None:
             self.vent_start = now
         interval, duration = cfg["interval"] * 60, cfg["duration"] * 60
@@ -420,6 +449,7 @@ class Session:
         return False
 
     def select_mode(self, mode):
+        self.pending_switches.clear()
         if mode not in ("auto", "laptop"):
             self.state["controlMode"] = "manual"
             self.pause()
@@ -429,11 +459,25 @@ class Session:
         self.state["pumpAuto"] = True
 
     def pause(self):
+        self.pending_switches.clear()
         self.state["pumpAuto"] = False
         for name in self.channels:
             self.state[name]["auto"] = False
 
+    def delayed_switch(self, channel, current, requested, now, cfg):
+        if requested == current:
+            self.pending_switches.pop(channel, None)
+            return current
+        direction, started = self.pending_switches.get(channel, (requested, now))
+        if direction != requested:
+            started = now
+        self.pending_switches[channel] = (requested, started)
+        delay = cfg.get(f"{channel}_{'on' if requested else 'off'}_delay", 0)
+        return requested if now - started >= delay else current
+
     async def sync(self):
+        if self.enclosure_pending:
+            await self.read_enclosure()
         if self.state.get("rangesPending"):
             try:
                 await self.request(packet(0x4C))
@@ -528,6 +572,10 @@ class Session:
             channel = None
             if name in self.channels:
                 channel = self.state[name]
+                if name == "case" and self.enclosure_mode == 1:
+                    if automatic:
+                        return
+                    raise ValueError("ESP32 enclosure fan is controlled by its temperature sensor")
                 if name == "case" and body.get("auto"):
                     raise ValueError("Use periodic ventilation")
                 if automatic and not override and not channel["auto"]:
@@ -550,7 +598,11 @@ class Session:
                 if automatic:
                     on = on and value >= low
                     target = min(value, high)
-                    if channel["on"] == on and (not on or target == channel["target"]):
+                    if name != "case" or self.enclosure_mode != 2:
+                        unchanged = channel["on"] == on and (not on or target == channel["target"])
+                    else:
+                        unchanged = self.state.get("caseRequest") == {"on": on, "target": target if on else 0}
+                    if unchanged:
                         return
                 else:
                     target = low + ((high - low) * value + 50) // 100
@@ -577,8 +629,17 @@ class Session:
                 raise ValueError("Invalid CWC command")
             try:
                 await self.request(data, 0x43)
+                if name == "case" and self.enclosure_mode == 2:
+                    self.state["caseRequest"] = {"on": on, "target": target if on else 0}
                 if self.flow_due:
                     await self.sync()
+            except ValueError as exc:
+                if name != "case" or str(exc) != "CWC 40: error 08":
+                    raise
+                self.state.pop("caseRequest", None)
+                await self.read_enclosure()
+                if not automatic:
+                    raise ValueError("ESP32 enclosure fan is controlled by its temperature sensor") from exc
             except asyncio.TimeoutError:
                 await self.sync()
                 if name == "pump" and self.state["pump"] == value:

@@ -37,7 +37,40 @@ class Guard(unittest.TestCase):
         release.set()
         time.sleep(0.1)
         out, stale = g.build({"fast": lambda: 4, "slow": lambda: "back"})
-        self.assertEqual((out["slow"], stale), ("back", []))
+        self.assertEqual((out["slow"], stale), ({"v": 2}, []))
+        self.assertEqual(g.call("slow", lambda: "back"), ("back", False))
+
+    def test_batch_has_one_deadline_and_concurrent_requests_share_workers(self):
+        guard = G.PartGuard(timeout=0.15)
+        release = threading.Event()
+        calls = []
+
+        def slow():
+            calls.append(1)
+            release.wait(5)
+
+        parts = {str(i): slow for i in range(5)}
+        results = []
+        requests = [threading.Thread(target=lambda: results.append(guard.build(parts))) for _ in range(3)]
+        start = time.monotonic()
+        try:
+            for request in requests:
+                request.start()
+            for request in requests:
+                request.join(1)
+            self.assertLess(time.monotonic() - start, 0.6)
+            self.assertEqual(len(calls), 5)
+            self.assertEqual([stale for _, stale in results], [list(parts)] * 3)
+            restarted = []
+            dog = G.Watchdog(guard, restarted.append, dump_after=0, restart_after=0.01,
+                             restart_on_part=False)
+            with self.assertLogs("uwccd.watchdog", "ERROR"):
+                self.assertEqual(dog.check(), "dump")
+            self.assertIsNone(dog.check())
+            self.assertEqual(restarted, [])
+        finally:
+            release.set()
+            guard.pool.shutdown()
 
     def test_errors_still_raise(self):
         g = G.PartGuard(timeout=1)

@@ -133,6 +133,7 @@ class Service:
         self._register_modules()
         self.threads = []
         self.state_guard = PartGuard()
+        self._restart_lock = threading.Lock()
         self.fan_control = False
 
     def _register_modules(self):
@@ -170,10 +171,12 @@ class Service:
 
     def restart_service(self, reason=""):
         """Restart the service (EC path changed, restart button). The window shows a wait dialog meanwhile."""
-        log.info("restarting the service%s", f" ({reason})" if reason else "")
-        self.emit("restarting", {"reason": reason})
         if self.mock:
             return False
+        if not self._restart_lock.acquire(blocking=False):
+            return True
+        log.info("restarting the service%s", f" ({reason})" if reason else "")
+        self.emit("restarting", {"reason": reason})
         if IS_WIN:
             from .win.winplat import restart_self
             threading.Timer(0.8, restart_self).start()
@@ -269,7 +272,8 @@ class Service:
             threading.Thread(target=driver_info, daemon=True, name="oem-driver-info").start()
         self.threads.append(self.sampler)
         # 1.9.2.1: a hung /api/state is dumped to the log after 30 s and the service restarts itself after 3 min
-        self.threads.append(Watchdog(self.state_guard, None if self.mock else self.restart_service))
+        self.threads.append(Watchdog(self.state_guard, None if self.mock else self.restart_service,
+                                     restart_on_part=not IS_WIN))
         from .hwoc import LiquidHWOC
         self.hwoc = LiquidHWOC(self)
         self.threads.append(self.hwoc)
@@ -458,7 +462,7 @@ class Service:
             "profiles": lambda: p.profiles,
             "tables": lambda: {n: p.tables.tables.get(n) for n in p.TABLE_NAMES},
             "default_tables": lambda: p.tables.defaults,
-            "settings": self.settings.status,
+            "settings": lambda: self.settings.status(include_webcam=not IS_WIN),
             "battery": self.battery.status,
             "keyboard": self.keyboard.status,
             "app_binding": lambda: self.settings_store.get("app_binding", []),
@@ -480,7 +484,14 @@ class Service:
             "modules": self.modules.status,
             "capabilities": self.capabilities,
         }
+        if IS_WIN:
+            parts["webcam"] = self.settings.webcam
         out, stale = self.state_guard.build(parts)
+        if IS_WIN:
+            webcam = out.pop("webcam")
+            if out["settings"] is None:
+                out["settings"] = self.settings.preferences()
+            out["settings"] = {**out["settings"], "webcam": webcam}
         out["stale"] = stale
         return out
 

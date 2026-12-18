@@ -2,7 +2,7 @@ import asyncio
 import unittest
 from unittest.mock import AsyncMock
 
-from uwccd.cwc import Session
+from uwccd.cwc import Session, packet
 
 
 class PumpTelemetry(unittest.IsolatedAsyncioTestCase):
@@ -10,6 +10,40 @@ class PumpTelemetry(unittest.IsolatedAsyncioTestCase):
         self.session = Session(None)
         self.session.state.update(capabilities=64, pump=False)
         self.session.sync = AsyncMock()
+
+    async def test_enclosure_sensor_and_combined_requests(self):
+        s = self.session
+        s.state["case"] = dict(available=True, minimum=10, maximum=100, on=True, target=80, auto=False)
+        s.request = AsyncMock()
+        s.notify(bytes.fromhex("FE 4E 03 5E 01 1E 2D EF"))
+        self.assertEqual(s.state["enclosureSensor"], dict(mode=1, temperature=35.0, start=30, full=45))
+        with self.assertRaisesRegex(ValueError, "temperature sensor"):
+            await s.control(dict(channel="case", value=40, on=True))
+        s.request.assert_not_awaited()
+        s.notify(bytes.fromhex("FE 4E 04 FF FF 1E 2D EF"))
+        self.assertIsNone(s.state["enclosureSensor"]["temperature"])
+        await s.control(dict(channel="case", value=40, on=True), automatic=True, override=True)
+        s.request.assert_awaited_with(packet(0x40, True, 40), 0x43)
+        s.notify(bytes.fromhex("FE 43 09 00 00 5A 5A EF"))
+        self.assertEqual(s.state["case"]["target"], 90)
+        self.assertEqual(s.state["caseRequest"], {"on": True, "target": 40})
+        await s.control(dict(channel="case", value=40, on=True), automatic=True, override=True)
+        self.assertEqual(s.request.await_count, 1)
+
+    async def test_enclosure_rejection_refreshes_mode(self):
+        s = self.session
+        s.state["case"] = dict(available=True, minimum=10, maximum=100, on=False, target=40, auto=False)
+
+        async def reply(data, expected=None):
+            if data[1] == 0x40:
+                raise ValueError("CWC 40: error 08")
+            self.assertEqual(data, packet(0x4E))
+            s.notify(bytes.fromhex("FE 4E 03 00 00 1E 2D EF"))
+
+        s.request = AsyncMock(side_effect=reply)
+        await s.control(dict(channel="case", value=40, on=True), automatic=True, override=True)
+        self.assertEqual(s.enclosure_mode, 1)
+        self.assertEqual(s.state["enclosureSensor"]["temperature"], 0)
 
     def test_sensorless_flow_simulation_flags(self):
         s = self.session
