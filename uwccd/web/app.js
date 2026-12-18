@@ -1961,8 +1961,9 @@ function renderCwc(L) {
   const state = L.cwc, panel = $("#cwc-panel");
   if (lcDrag || (panel.contains(document.activeElement) && document.activeElement.type === "range")) return;
   const send = (channel, value, extra = {}) => lcPost("cwc", { channel, value, ...extra });
-  panel.replaceChildren(h("h3", {}, "ESP32" + (state.emulation ? " · " + cwcText("Simulation", "Эмуляция", "模拟") : "")));
-  if (state.saveFailed) panel.append(h("p", { class: "warn-text" }, cwcText("Key storage unavailable. Enter the key again after disconnect.",
+  const header = $("#cwc-mode-panel");
+  header.replaceChildren(h("h3", {}, "ESP32" + (state.emulation ? " · " + cwcText("Simulation", "Эмуляция", "模拟") : "")));
+  if (state.saveFailed) header.append(h("p", { class: "warn-text" }, cwcText("Key storage unavailable. Enter the key again after disconnect.",
     "Хранилище ключей недоступно. После отключения потребуется повторный ввод.", "无法保存密钥，断开后请重新输入。")));
   const toggle = (label, checked, onchange, disabled = false) => h("label", { class: "chk" },
     h("input", { type: "checkbox", checked, disabled, onchange }), label);
@@ -1978,22 +1979,37 @@ function renderCwc(L) {
     modes.append(h("button", { class: "choice" + (active ? " on" : ""), "aria-pressed": String(active),
       onclick: () => lcPost("config", { mode: mode.id }) }, h("h4", {}, t(mode.name)), h("p", {}, desc)));
   }
-  panel.append(h("h3", {}, t("Cooling mode")), modes);
+  header.append(h("h3", {}, t("Cooling mode")), modes);
+  const tabs = $("#cwc-channel-tabs");
+  const labelsByChannel = [t("Pump"), cwcText("Fan", "Вентилятор", "风扇"), cwcText("Enclosure", "Обдув электроники", "机箱")];
+  Array.from(tabs.children).forEach((button, index) => {
+    button.textContent = labelsByChannel[index];
+    button.onclick = () => {
+      for (const tab of tabs.children) {
+        const active = tab === button;
+        tab.classList.toggle("on", active);
+        tab.setAttribute("aria-pressed", String(active));
+        document.getElementById(tab.getAttribute("aria-controls")).classList.toggle("hidden", !active);
+      }
+    };
+  });
+  const pump = $("#cwc-pump");
+  pump.replaceChildren();
   const unavailable = cwcPumpUsesPwm(state.pumpDrive) && !state.pumpDrive.ready;
   const displayFlowOk = !!L.config.cwc_display_flow_ok;
-  panel.append(
+  pump.append(
     toggle(cwcSummary(state, L.connected && displayFlowOk), state.pump, e => send("pump", e.target.checked),
       state.timing?.hot || unavailable && !state.pump),
     toggle(cwcText("Always show simulated normal flow (display only)",
       "Всегда показывать «Поток в норме (симуляция)» (только индикация)",
       "始终显示流量正常（模拟，仅用于显示）"), displayFlowOk,
       e => lcPost("config", { cwc_display_flow_ok: e.target.checked })));
-  cwcPumpDetails(panel, state);
+  cwcPumpDetails(pump, state);
   if (cwcPumpCanSetPwm(state)) {
     const drive = state.pumpDrive;
     const unavailable = !drive.ready || !!state.timing?.hot;
     const full = drive.mode === "relay_mosfet" && !!L.config.cwc_timing.pump_full;
-    if (drive.mode === "relay_mosfet") panel.append(toggle(cwcText(
+    if (drive.mode === "relay_mosfet") pump.append(toggle(cwcText(
       "100% when on (limited by ESP32 maximum)",
       "При включении — 100% (с учётом максимума ESP32)",
       "开启时固定为 100%（受 ESP32 上限限制）"), full,
@@ -2003,11 +2019,13 @@ function renderCwc(L) {
       disabled: unavailable || full || drive.minimum === drive.maximum,
       oninput: e => { output.textContent = e.target.value + "%"; },
       onchange: e => { send("pump_pwm", +e.target.value); e.target.blur(); } });
-    panel.append(toggle(t("Automatic"), state.pumpAuto,
+    pump.append(toggle(t("Automatic"), state.pumpAuto,
       e => send("pump_pwm", drive.target, { auto: e.target.checked }), unavailable),
       h("label", { class: "slider" }, h("span", {}, cwcText("Pump PWM", "ШИМ помпы", "水泵 PWM")), slider, output));
   }
   for (const [name, title] of [["radiator", t("Cooler fan")], ["case", cwcText("Enclosure fan", "Обдув электроники", "机箱风扇")]]) {
+    const fan = $("#cwc-" + name);
+    fan.replaceChildren();
     const f = state[name];
     const sensor = name === "case" ? state.enclosureSensor : null;
     const combined = sensor?.mode === 2;
@@ -2026,7 +2044,7 @@ function renderCwc(L) {
       const modes = [cwcText("Standard", "Стандартный", "标准"), cwcText("Sensor", "По датчику", "传感器"),
         cwcText("Combined", "Комбинированный", "组合")];
       const temperature = sensor.temperature == null ? cwcText("Unavailable", "Недоступна", "不可用") : sensor.temperature + " °C";
-      panel.append(h("div", { class: "row wrap" },
+      fan.append(h("div", { class: "row wrap" },
         h("span", { class: "muted" }, cwcText("Enclosure temperature", "Температура электроники", "机箱温度") +
           " · " + temperature + " · " + modes[sensor.mode] + " · " + sensor.start + "–" + sensor.full + " °C"),
         state.ip && [1, 2].includes(state.ipSource) ? h("a", { class: "btn ghost sm",
@@ -2036,7 +2054,7 @@ function renderCwc(L) {
     const slider = h("input", { type: "range", min: f.minimum, max: maximum, value: duty, disabled: locked || !f.available || !requestedOn || span === 0 || state.rangesPending,
       oninput: e => { output.textContent = e.target.value + "%"; },
       onchange: e => { send(name, relative(+e.target.value), { on: true }); e.target.blur(); } });
-    panel.append(h("div", { class: "row wrap" },
+    fan.append(h("div", { class: "row wrap" },
       toggle(combined ? cwcText("Manual enclosure request", "Ручной обдув электроники", "手动机箱风扇请求") : title,
         sensor?.mode === 1 ? f.on : requestedOn, e => send(name, relative(duty), { on: e.target.checked }),
         locked || (!f.available || state.rangesPending) && !requestedOn),
@@ -2049,12 +2067,12 @@ function renderCwc(L) {
         locked || !f.available || state.rangesPending) : null,
       h("span", { class: "muted tiny" }, range)),
       h("label", { class: "slider" }, h("span", {}, "PWM " + f.applied + "%"), slider, output));
-  }
-  if (state.radiator.minimum === 0 || state.case.minimum === 0) {
-    panel.append(h("p", { class: "muted tiny" }, cwcText(
-      "With a minimum of 0%, the channel stays enabled at 0% PWM. Use its switch to turn it off.",
-      "При минимуме 0% канал остаётся включённым даже при нулевом ШИМ. Для отключения используйте переключатель вентилятора.",
-      "下限为 0% 时，PWM 为零也会保持通道启用。使用风扇开关关闭通道。")));
+    if (f.minimum === 0) {
+      fan.append(h("p", { class: "muted tiny" }, cwcText(
+        "With a minimum of 0%, the channel stays enabled at 0% PWM. Use its switch to turn it off.",
+        "При минимуме 0% канал остаётся включённым даже при нулевом ШИМ. Для отключения используйте переключатель вентилятора.",
+        "下限为 0% 时，PWM 为零也会保持通道启用。使用风扇开关关闭通道。")));
+    }
   }
   const manual = selected === "manual";
   renderCwcTimers(L, manual);
@@ -2064,7 +2082,9 @@ function renderCwc(L) {
     if (!$("#lc-calm").contains(document.activeElement)) drawCalm(L);
   }
   renderFilling(L);
-  if (L.error) panel.append(h("p", { class: "warn-text" }, errText(L.error)));
+  const channelError = $("#cwc-channel-error");
+  channelError.textContent = L.error ? errText(L.error) : "";
+  channelError.classList.toggle("hidden", !L.error);
   const grid = h("div", { style: "display:grid;grid-template-columns:repeat(3,1fr);gap:6px;max-width:360px" });
   const labels = ["On","AUTO","Off","S+","M+","☀ +","S−","M−","☀ −"];
   const colors = ["#ef4444","#22c55e","#a855f7","#eab308","#f97316","#ef4444","#f54a18","#3978ff","#a855f7","#dc145c","#22c55e","#fff"];

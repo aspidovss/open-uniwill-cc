@@ -319,7 +319,18 @@
           <p class="muted tiny hidden" id="lc-hint" data-i>Turn the cooler on and wait until its light blinks, then press Search. The laptop's Bluetooth must be enabled.</p>
         </div>
 
-        <div class="card" id="cwc-panel"></div>
+        <div class="card" id="cwc-panel">
+          <div id="cwc-mode-panel"></div>
+          <div class="seg" id="cwc-channel-tabs" role="group" aria-label="ESP32">
+            <button aria-controls="cwc-pump" aria-pressed="true" class="on"></button>
+            <button aria-controls="cwc-radiator" aria-pressed="false"></button>
+            <button aria-controls="cwc-case" aria-pressed="false"></button>
+          </div>
+          <div id="cwc-pump"></div>
+          <div id="cwc-radiator" class="hidden"></div>
+          <div id="cwc-case" class="hidden"></div>
+          <p id="cwc-channel-error" class="warn-text hidden"></p>
+        </div>
         <div id="lc-live" class="grid g4"></div>
 
         <div class="card">

@@ -561,6 +561,7 @@ svg.lc-curve text.draglbl{font-size:16px}
 #lc-ui:not(.cwc-active) > :is(#cwc-panel,#cwc-timers), #lc-ui.cwc-active > #cwc-panel ~ *:not(#lc-curves-card):not(#lc-service):not(#cwc-timers), #lc-ui.cwc-active #lc-service > :last-child { display: none; }
 #cwc-panel h3 { margin-top: 16px; }
 #lc-ui.cwc-active #lc-service { grid-template-columns: 1fr; }
+#cwc-channel-tabs { margin-bottom: 12px; flex-wrap: wrap; max-width: 100%; }
 .cwc-modes { margin-bottom: 16px; }
 .cwc-modes .choice { text-align: left; color: inherit; font: inherit; }
 
